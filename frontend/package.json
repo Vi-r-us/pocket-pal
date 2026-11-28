@@ -8,8 +8,10 @@
   },
   "scripts": {
     "dev": "vite",
+    "typecheck": "tsc -b",
     "build": "tsc -b && vite build",
     "lint": "eslint .",
+    "test": "tsc -p tsconfig.test.json && node --import ./tests/register-loader.mjs ./tests/run-tests.mjs",
     "preview": "vite preview"
   },
   "dependencies": {

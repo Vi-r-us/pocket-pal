@@ -1,0 +1,29 @@
+{
+  "compilerOptions": {
+    "target": "es2023",
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "types": ["node", "vite/client"],
+    "baseUrl": ".",
+    "paths": {
+      "@/*": ["src/*"]
+    },
+    "rootDir": ".",
+    "outDir": "./node_modules/.tmp/test-dist",
+    "skipLibCheck": true,
+    "isolatedModules": true,
+    "verbatimModuleSyntax": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true
+  },
+  "include": [
+    "src/lib/month.ts",
+    "src/features/transactions/utils/queryParams.ts",
+    "src/features/budgets/utils.ts",
+    "src/features/budgets/budgetClone.ts",
+    "src/features/budgets/types.ts",
+    "src/types/**/*.ts",
+    "tests/**/*.ts"
+  ]
+}
