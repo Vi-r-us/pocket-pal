@@ -1,5 +1,5 @@
 import {
-  CalendarDays,
+  ChevronRight,
   CircleDollarSign,
   Goal,
   Home,
@@ -19,6 +19,13 @@ import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
 import { Button } from "@/components/ui/button"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetTitle,
+} from "@/components/ui/sheet"
+import { TooltipProvider } from "@/components/ui/tooltip"
+import {
   PageHeaderControlsInline,
   PageHeaderControlsMobileToolbar,
 } from "@/components/layout/PageHeaderControlsSlot"
@@ -32,6 +39,7 @@ import {
   type AppHeaderPrimaryActionDetail,
   type AppHeaderPrimaryActionKey,
 } from "@/constants/headerActions"
+import { useMediaQuery } from "@/hooks/useMediaQuery"
 import { ApiError, api } from "@/lib/api"
 import { cn } from "@/lib/utils"
 import { useAuthStore } from "@/stores/useAuthStore"
@@ -68,8 +76,6 @@ type UserProfileData = {
   displayName: string
   email: string
   avatarUrl: string
-  username: string
-  joinedDateLabel: string
 }
 
 const pageHeaderContent: Record<string, HeaderContent> = {
@@ -186,19 +192,6 @@ const getStringField = (user: Record<string, unknown> | null, key: string) => {
   return ""
 }
 
-const formatJoinedDate = (rawDate: string) => {
-  if (!rawDate) return "Unknown"
-
-  const date = new Date(rawDate)
-  if (Number.isNaN(date.getTime())) return "Unknown"
-
-  return date.toLocaleDateString("en-IN", {
-    day: "numeric",
-    month: "long",
-    year: "numeric",
-  })
-}
-
 const buildUserProfileData = (user: Record<string, unknown> | null): UserProfileData => {
   const displayName =
     getStringField(user, "fullname") ||
@@ -209,15 +202,11 @@ const buildUserProfileData = (user: Record<string, unknown> | null): UserProfile
 
   const email = getStringField(user, "email")
   const avatarUrl = getStringField(user, "avatar")
-  const username = getStringField(user, "username")
-  const joinedRaw = getStringField(user, "createdAt") || getStringField(user, "created_at")
 
   return {
     displayName,
     email,
     avatarUrl,
-    username,
-    joinedDateLabel: formatJoinedDate(joinedRaw),
   }
 }
 
@@ -256,15 +245,109 @@ const getInitials = (name: string) => {
 
 export const AppShell = () => {
   return (
-    <PageHeaderControlsProvider>
-      <AppShellLayout />
-    </PageHeaderControlsProvider>
+    <TooltipProvider delayDuration={250}>
+      <PageHeaderControlsProvider>
+        <AppShellLayout />
+      </PageHeaderControlsProvider>
+    </TooltipProvider>
+  )
+}
+
+type ProfileMenuContentProps = {
+  userProfile: UserProfileData
+  isProfileLoading: boolean
+  profileLoadError: string
+  logoutError: string
+  isLoggingOut: boolean
+  onOpenSettings: () => void
+  onLogout: () => void
+}
+
+const ProfileMenuContent = ({
+  userProfile,
+  isProfileLoading,
+  profileLoadError,
+  logoutError,
+  isLoggingOut,
+  onOpenSettings,
+  onLogout,
+}: ProfileMenuContentProps) => {
+  return (
+    <div>
+      <div className="flex items-center gap-3 px-0.5 pb-3 pt-1">
+        <div className="grid size-[45px] shrink-0 place-items-center overflow-hidden rounded-[15px] border border-white/20 bg-gradient-to-br from-[#9eecb9] to-[#39815c] text-[#173923]">
+          <Avatar className="size-full rounded-none bg-transparent">
+            {userProfile.avatarUrl ? (
+              <AvatarImage
+                src={userProfile.avatarUrl}
+                alt={`${userProfile.displayName} avatar`}
+                className="object-cover"
+              />
+            ) : null}
+            <AvatarFallback className="rounded-none bg-transparent text-sm font-extrabold text-[#173923]">
+              {getInitials(userProfile.displayName)}
+            </AvatarFallback>
+          </Avatar>
+        </div>
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-[13px] font-bold leading-[1.35] text-foreground">
+            {userProfile.displayName}
+          </p>
+          <p className="mt-[3px] truncate text-[11px] leading-[1.4] text-muted-foreground">
+            {userProfile.email || "No email available"}
+          </p>
+        </div>
+      </div>
+
+      {isProfileLoading || profileLoadError || logoutError ? (
+        <div className="space-y-1 pb-2 text-[11px]">
+          {isProfileLoading ? (
+            <p className="text-muted-foreground">Refreshing profile...</p>
+          ) : null}
+          {profileLoadError ? (
+            <p className="text-destructive" role="alert">
+              {profileLoadError}
+            </p>
+          ) : null}
+          {logoutError ? (
+            <p className="text-destructive" role="alert">
+              {logoutError}
+            </p>
+          ) : null}
+        </div>
+      ) : null}
+
+      <div className="my-0.5 border-t border-stroke" />
+
+      <div className="flex flex-col gap-0.5 pt-1.5">
+        <button
+          type="button"
+          onClick={onOpenSettings}
+          className="flex w-full items-center gap-2.5 rounded-[12px] px-[11px] py-3 text-left text-xs font-semibold text-soft transition-colors hover:bg-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <Settings className="size-4 shrink-0" aria-hidden />
+          <span>Settings</span>
+          <ChevronRight className="ml-auto size-4 shrink-0 opacity-60" aria-hidden />
+        </button>
+
+        <button
+          type="button"
+          onClick={onLogout}
+          disabled={isLoggingOut}
+          className="flex w-full items-center gap-2.5 rounded-[12px] px-[11px] py-3 text-left text-xs font-semibold text-destructive transition-colors hover:bg-destructive/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          <LogOut className="size-4 shrink-0" aria-hidden />
+          <span>{isLoggingOut ? "Logging out..." : "Log out"}</span>
+        </button>
+      </div>
+    </div>
   )
 }
 
 const AppShellLayout = () => {
   const navigate = useNavigate()
   const location = useLocation()
+  const isCompactViewport = useMediaQuery("(max-width: 767px)")
   const { headerControls } = usePageHeaderControlsContext()
   const isSidebarOpen = useUIStore((state) => state.isSidebarOpen)
   const isMobileTransactionSelectionActive = useUIStore(
@@ -274,7 +357,8 @@ const AppShellLayout = () => {
   const user = useAuthStore((state) => state.user)
   const setUser = useAuthStore((state) => state.setUser)
   const clearUser = useAuthStore((state) => state.clearUser)
-  const [isProfilePopoverOpen, setIsProfilePopoverOpen] = useState(false)
+  const [isHeaderProfileOpen, setIsHeaderProfileOpen] = useState(false)
+  const [isSidebarProfileOpen, setIsSidebarProfileOpen] = useState(false)
   const [isProfileLoading, setIsProfileLoading] = useState(false)
   const [profileLoadError, setProfileLoadError] = useState("")
   const [logoutError, setLogoutError] = useState("")
@@ -357,9 +441,43 @@ const AppShellLayout = () => {
   }
 
   const handleOpenSettings = () => {
-    setIsProfilePopoverOpen(false)
+    setIsHeaderProfileOpen(false)
+    setIsSidebarProfileOpen(false)
     navigate("/settings")
   }
+
+  const profileMenuNode = (
+    <ProfileMenuContent
+      userProfile={userProfile}
+      isProfileLoading={isProfileLoading}
+      profileLoadError={profileLoadError}
+      logoutError={logoutError}
+      isLoggingOut={isLoggingOut}
+      onOpenSettings={handleOpenSettings}
+      onLogout={handleLogout}
+    />
+  )
+
+  const headerAvatarButton = (
+    <button
+      type="button"
+      aria-label="Open profile menu"
+      title="Open account menu"
+      className="v3-avatar-orb grid size-[35px] shrink-0 cursor-pointer place-items-center rounded-full border-2 border-stroke-strong text-[11px] font-extrabold transition-shadow hover:shadow-[0_0_0_3px_color-mix(in_srgb,var(--v3-accent)_22%,transparent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+    >
+      <Avatar className="size-full bg-transparent">
+        {userProfile.avatarUrl ? (
+          <AvatarImage
+            src={userProfile.avatarUrl}
+            alt={`${userProfile.displayName} avatar`}
+          />
+        ) : null}
+        <AvatarFallback className="bg-transparent text-[11px] font-extrabold text-[#133b28]">
+          {getInitials(userProfile.displayName)}
+        </AvatarFallback>
+      </Avatar>
+    </button>
+  )
 
   return (
     <div className="min-h-screen text-foreground">
@@ -488,30 +606,58 @@ const AppShellLayout = () => {
 
         <div className="flex-1" />
 
-        <div
-          className={cn(
-            "flex w-full items-center justify-center border-t border-stroke px-0 pb-0.5 pt-[15px]",
-            isSidebarOpen && "xl:justify-start xl:gap-2.5 xl:px-[5px] xl:pt-4",
-          )}
-        >
-          <div className="v3-avatar-orb grid size-[34px] shrink-0 place-items-center rounded-full text-[11px] font-extrabold">
-            {getInitials(userProfile.displayName)}
-          </div>
-          <div className={cn("hidden min-w-0", isSidebarOpen && "xl:block")}>
-            <p className="truncate text-xs font-semibold text-foreground">
-              {userProfile.displayName}
-            </p>
-            <p className="mt-0.5 truncate text-[10px] text-muted-foreground">
-              Your money, in focus
-            </p>
-          </div>
+        <div className="border-t border-stroke pt-[15px] xl:pt-4">
+          <Popover
+            open={isSidebarProfileOpen}
+            onOpenChange={(open) => {
+              setIsSidebarProfileOpen(open)
+              if (open) {
+                setIsHeaderProfileOpen(false)
+              } else {
+                setLogoutError("")
+              }
+            }}
+          >
+            <PopoverTrigger asChild>
+              <button
+                type="button"
+                aria-label="Open profile menu"
+                title="Open account menu"
+                className={cn(
+                  "group flex w-full cursor-pointer items-center justify-center rounded-[12px] py-1.5 text-left transition-colors hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring",
+                  isSidebarOpen && "xl:justify-start xl:gap-2.5 xl:px-[5px]",
+                )}
+              >
+                <div className="v3-avatar-orb grid size-[34px] shrink-0 place-items-center rounded-full text-[11px] font-extrabold transition-shadow group-hover:shadow-[0_0_0_3px_color-mix(in_srgb,var(--v3-accent)_22%,transparent)]">
+                  {getInitials(userProfile.displayName)}
+                </div>
+                <div className={cn("hidden min-w-0", isSidebarOpen && "xl:block")}>
+                  <p className="truncate text-xs font-semibold text-foreground">
+                    {userProfile.displayName}
+                  </p>
+                  <p className="mt-0.5 truncate text-[10px] text-muted-foreground">
+                    Your money, in focus
+                  </p>
+                </div>
+              </button>
+            </PopoverTrigger>
+            <PopoverContent
+              side="top"
+              align="start"
+              sideOffset={10}
+              collisionPadding={16}
+              className="v4-profile-card z-50 w-[285px] max-w-[calc(100vw-24px)] bg-transparent p-[15px] text-foreground outline-none"
+            >
+              {profileMenuNode}
+            </PopoverContent>
+          </Popover>
         </div>
       </aside>
 
       <div
         className={cn(
           "flex min-h-screen flex-col transition-[margin] duration-300",
-          "pb-[calc(6.25rem+env(safe-area-inset-bottom))] md:ml-[86px] md:pb-0",
+          "pb-[calc(8.5rem+env(safe-area-inset-bottom))] md:ml-[86px] md:pb-0",
           isSidebarOpen ? "xl:ml-[259px]" : "xl:ml-[86px]",
         )}
       >
@@ -550,21 +696,24 @@ const AppShellLayout = () => {
                   </Button>
                 ) : null}
 
-                <Popover
-                  open={isProfilePopoverOpen}
-                  onOpenChange={(open) => {
-                    setIsProfilePopoverOpen(open)
-                    if (!open) {
-                      setLogoutError("")
-                    }
-                  }}
-                >
-                  <PopoverTrigger asChild>
+                {isCompactViewport ? (
+                  <Sheet
+                    open={isHeaderProfileOpen}
+                    onOpenChange={(open) => {
+                      setIsHeaderProfileOpen(open)
+                      if (!open) {
+                        setLogoutError("")
+                      }
+                    }}
+                  >
                     <button
                       type="button"
+                      onClick={() => setIsHeaderProfileOpen(true)}
                       aria-label="Open profile menu"
-                      title="Workspace profile & settings"
-                      className="v3-avatar-orb grid size-[35px] shrink-0 place-items-center rounded-full border-2 border-stroke-strong text-[11px] font-extrabold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      aria-haspopup="dialog"
+                      aria-expanded={isHeaderProfileOpen}
+                      title="Open account menu"
+                      className="v3-avatar-orb grid size-9 shrink-0 cursor-pointer place-items-center rounded-full border-2 border-stroke-strong text-[11px] font-extrabold transition-shadow hover:shadow-[0_0_0_3px_color-mix(in_srgb,var(--v3-accent)_22%,transparent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     >
                       <Avatar className="size-full bg-transparent">
                         {userProfile.avatarUrl ? (
@@ -578,68 +727,45 @@ const AppShellLayout = () => {
                         </AvatarFallback>
                       </Avatar>
                     </button>
-                  </PopoverTrigger>
-                  <PopoverContent align="end" className="liquid-glass-strong w-80 bg-popover/90 p-0">
-                    <div className="space-y-3 p-4">
-                      <div className="flex items-center gap-3">
-                        <Avatar size="lg">
-                          {userProfile.avatarUrl ? (
-                            <AvatarImage
-                              src={userProfile.avatarUrl}
-                              alt={`${userProfile.displayName} avatar`}
-                            />
-                          ) : null}
-                          <AvatarFallback className="v3-avatar-orb text-sm font-semibold text-[#133b28]">
-                            {getInitials(userProfile.displayName)}
-                          </AvatarFallback>
-                        </Avatar>
-                        <div className="min-w-0">
-                          <p className="truncate font-semibold text-foreground">
-                            {userProfile.displayName}
-                          </p>
-                          <p className="truncate text-sm text-muted-foreground">
-                            {userProfile.email || "No email available"}
-                          </p>
-                        </div>
-                      </div>
-
-                      <div className="space-y-1 text-xs text-muted-foreground">
-                        <p className="inline-flex items-center gap-1.5">
-                          <CalendarDays className="size-3.5" aria-hidden />
-                          Joined {userProfile.joinedDateLabel}
-                        </p>
-                        {userProfile.username ? <p>@{userProfile.username}</p> : null}
-                        {isProfileLoading ? <p>Refreshing profile...</p> : null}
-                        {profileLoadError ? (
-                          <p className="text-destructive">{profileLoadError}</p>
-                        ) : null}
-                        {logoutError ? <p className="text-destructive">{logoutError}</p> : null}
-                      </div>
-
-                      <div className="flex flex-col gap-2 border-t border-stroke pt-3">
-                        <Button
-                          type="button"
-                          variant="outline"
-                          className="w-full justify-start gap-2 rounded-[11px] border-stroke-strong bg-surface-alt text-foreground hover:bg-raised"
-                          onClick={handleOpenSettings}
-                        >
-                          <Settings className="size-4" aria-hidden />
-                          Settings
-                        </Button>
-                        <Button
-                          type="button"
-                          variant="outline"
-                          className="w-full justify-center gap-2 rounded-[11px] border-stroke-strong text-destructive hover:bg-destructive/15"
-                          onClick={handleLogout}
-                          disabled={isLoggingOut}
-                        >
-                          <LogOut className="size-4" aria-hidden />
-                          {isLoggingOut ? "Logging out..." : "Log out"}
-                        </Button>
-                      </div>
-                    </div>
-                  </PopoverContent>
-                </Popover>
+                    <SheetContent
+                      side="bottom"
+                      showCloseButton={false}
+                      className="v4-profile-card max-h-[82dvh] overflow-y-auto rounded-b-none rounded-t-[26px] border-x-0 border-b-0 bg-transparent px-[21px] pb-[max(1.75rem,env(safe-area-inset-bottom))] pt-3 text-foreground"
+                    >
+                      <div
+                        className="mx-auto mb-4 h-[5px] w-[37px] rounded-full bg-stroke-strong"
+                        aria-hidden
+                      />
+                      <SheetTitle className="sr-only">Account menu</SheetTitle>
+                      <SheetDescription className="sr-only">
+                        Manage workspace settings or log out of PocketPal.
+                      </SheetDescription>
+                      {profileMenuNode}
+                    </SheetContent>
+                  </Sheet>
+                ) : (
+                  <Popover
+                    open={isHeaderProfileOpen}
+                    onOpenChange={(open) => {
+                      setIsHeaderProfileOpen(open)
+                      if (open) {
+                        setIsSidebarProfileOpen(false)
+                      } else {
+                        setLogoutError("")
+                      }
+                    }}
+                  >
+                    <PopoverTrigger asChild>{headerAvatarButton}</PopoverTrigger>
+                    <PopoverContent
+                      align="end"
+                      sideOffset={8}
+                      collisionPadding={16}
+                      className="v4-profile-card z-50 w-[285px] max-w-[calc(100vw-24px)] bg-transparent p-[15px] text-foreground outline-none"
+                    >
+                      {profileMenuNode}
+                    </PopoverContent>
+                  </Popover>
+                )}
               </div>
             </header>
 
@@ -661,7 +787,7 @@ const AppShellLayout = () => {
         aria-label="Bottom navigation"
         aria-hidden={isMobileTransactionSelectionActive || undefined}
         className={cn(
-          "liquid-glass liquid-glass-refract fixed bottom-[max(1rem,env(safe-area-inset-bottom))] left-1/2 z-40 flex w-[calc(100%-2.25rem)] max-w-[390px] -translate-x-1/2 items-center justify-around rounded-[25px] px-1.5 pb-[9px] pt-2 transition-opacity duration-fast md:hidden",
+          "v4-dock-surface fixed bottom-[max(1.125rem,env(safe-area-inset-bottom))] left-1/2 z-40 flex w-[calc(100%-2.25rem)] max-w-[390px] -translate-x-1/2 items-center justify-around rounded-[25px] px-[7px] pb-2.5 pt-[9px] transition-opacity duration-fast md:hidden",
           isMobileTransactionSelectionActive && "pointer-events-none invisible opacity-0",
         )}
       >
@@ -674,15 +800,15 @@ const AppShellLayout = () => {
               to={item.to}
               className={({ isActive }) =>
                 cn(
-                  "flex min-h-[44px] max-w-[68px] flex-1 flex-col items-center justify-center gap-[3px] rounded-[17px] py-1.5 transition-colors duration-fast ease-standard focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring",
+                  "flex min-h-[44px] max-w-[63px] flex-1 flex-col items-center justify-center gap-[3px] rounded-[17px] pb-1.5 pt-2 transition-colors duration-fast ease-standard focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring",
                   isActive
-                    ? "bg-chip text-v3-accent"
-                    : "text-muted-foreground hover:text-foreground",
+                    ? "bg-[var(--dock-active)] text-v3-accent shadow-[inset_0_1px_0_var(--stroke-strong)]"
+                    : "text-soft hover:text-foreground",
                 )
               }
             >
-              <DockIcon className="size-[19px] shrink-0" aria-hidden />
-              <span className="text-[10px] font-semibold leading-none">{item.dockLabel}</span>
+              <DockIcon className="size-5 shrink-0" aria-hidden />
+              <span className="text-[10px] font-bold leading-none">{item.dockLabel}</span>
             </NavLink>
           )
         })}

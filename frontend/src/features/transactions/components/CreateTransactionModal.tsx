@@ -64,6 +64,8 @@ import {
 } from "@/features/transactions/utils/transactionForm"
 import { RichNotesContent } from "./RichNotesContent"
 import { RichNotesEditor } from "./RichNotesEditor"
+import { TransactionsDatePicker } from "./TransactionsDatePicker"
+import { TransactionsTimePicker } from "./TransactionsTimePicker"
 import { useMediaQuery } from "@/hooks/useMediaQuery"
 import { api } from "@/lib/api"
 import { resolveCategoryIcon } from "@/lib/categoryIcons"
@@ -514,6 +516,7 @@ export const CreateTransactionModal = ({
             Account
           </Label>
           <Select
+            surface="v4"
             value={form.accountId || undefined}
             disabled={constraints.areCoreFinancialFieldsLocked || isLoadingOptions}
             onValueChange={(value) => {
@@ -545,7 +548,6 @@ export const CreateTransactionModal = ({
               id="tx-account"
               aria-invalid={errors.account_id ? true : undefined}
               className={cn(
-                "h-11 sm:h-10 w-full rounded-[12px] border-stroke-strong bg-background-alt px-3 text-xs text-foreground",
                 errors.account_id && "border-destructive",
                 constraints.areCoreFinancialFieldsLocked && "opacity-60",
               )}
@@ -554,7 +556,7 @@ export const CreateTransactionModal = ({
                 placeholder={isLoadingOptions ? "Loading accounts…" : "Choose account"}
               />
             </SelectTrigger>
-            <SelectContent className="border-stroke-strong bg-surface-solid text-foreground">
+            <SelectContent>
               {accountOptions.map((account) => (
                 <SelectItem key={account.account_id} value={String(account.account_id)}>
                   {account.name}
@@ -573,6 +575,7 @@ export const CreateTransactionModal = ({
             Category
           </Label>
           <Select
+            surface="v4"
             value={form.categoryId || undefined}
             disabled={constraints.areCoreFinancialFieldsLocked || isLoadingOptions}
             onValueChange={(value) => {
@@ -584,7 +587,6 @@ export const CreateTransactionModal = ({
               id="tx-category"
               aria-invalid={errors.category_id ? true : undefined}
               className={cn(
-                "h-11 sm:h-10 w-full rounded-[12px] border-stroke-strong bg-background-alt px-3 text-xs text-foreground",
                 errors.category_id && "border-destructive",
                 constraints.areCoreFinancialFieldsLocked && "opacity-60",
               )}
@@ -593,7 +595,7 @@ export const CreateTransactionModal = ({
                 placeholder={isLoadingOptions ? "Loading categories…" : "Choose category"}
               />
             </SelectTrigger>
-            <SelectContent className="border-stroke-strong bg-surface-solid text-foreground">
+            <SelectContent>
               {groupedCategories.map((group) => (
                 <SelectGroup key={group.key} className="flex flex-col">
                   <SelectLabel>{group.label}</SelectLabel>
@@ -650,16 +652,14 @@ export const CreateTransactionModal = ({
           <Label htmlFor="tx-date" className="text-xs font-semibold text-soft">
             Date
           </Label>
-          <Input
+          <TransactionsDatePicker
             id="tx-date"
-            type="date"
             value={form.dateValue}
-            onChange={(event) => {
-              setForm((prev) => ({ ...prev, dateValue: event.target.value }))
+            ariaInvalid={Boolean(errors.date)}
+            onChange={(nextDate) => {
+              setForm((prev) => ({ ...prev, dateValue: nextDate }))
               setErrors((prev) => ({ ...prev, date: undefined }))
             }}
-            aria-invalid={errors.date ? true : undefined}
-            className="v3-date-input h-11 sm:h-10 scroll-mb-28 rounded-[12px] border-stroke-strong bg-background-alt px-3 text-xs text-foreground"
           />
           {errors.date ? (
             <p className="text-[11px] text-type-expense">{errors.date}</p>
@@ -669,16 +669,14 @@ export const CreateTransactionModal = ({
           <Label htmlFor="tx-time" className="text-xs font-semibold text-soft">
             Time
           </Label>
-          <Input
+          <TransactionsTimePicker
             id="tx-time"
-            type="time"
             value={form.timeValue}
-            onChange={(event) => {
-              setForm((prev) => ({ ...prev, timeValue: event.target.value }))
+            ariaInvalid={Boolean(errors.time)}
+            onChange={(nextTime) => {
+              setForm((prev) => ({ ...prev, timeValue: nextTime }))
               setErrors((prev) => ({ ...prev, time: undefined }))
             }}
-            aria-invalid={errors.time ? true : undefined}
-            className="v3-date-input h-11 sm:h-10 scroll-mb-28 rounded-[12px] border-stroke-strong bg-background-alt px-3 text-xs text-foreground"
           />
           {errors.time ? (
             <p className="text-[11px] text-type-expense">{errors.time}</p>
@@ -746,6 +744,7 @@ export const CreateTransactionModal = ({
                 Destination account
               </Label>
               <Select
+                surface="v4"
                 value={form.destinationAccountId || EXTERNAL_TRANSFER_DESTINATION_VALUE}
                 disabled={isSavingsMethodLocked}
                 onValueChange={(value) => {
@@ -757,7 +756,6 @@ export const CreateTransactionModal = ({
                   id="tx-destination"
                   aria-invalid={errors.destination_account_id ? true : undefined}
                   className={cn(
-                    "h-11 sm:h-10 w-full rounded-[12px] border-stroke-strong bg-surface-solid px-3 text-xs text-foreground",
                     errors.destination_account_id && "border-destructive",
                     isSavingsMethodLocked && "opacity-60",
                   )}
@@ -768,7 +766,7 @@ export const CreateTransactionModal = ({
                     }
                   />
                 </SelectTrigger>
-                <SelectContent className="border-stroke-strong bg-surface-solid text-foreground">
+                <SelectContent>
                   <SelectItem value={EXTERNAL_TRANSFER_DESTINATION_VALUE}>
                     External / elsewhere (default)
                   </SelectItem>

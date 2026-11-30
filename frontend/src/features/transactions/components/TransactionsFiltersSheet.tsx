@@ -179,6 +179,7 @@ export const TransactionsFiltersSheet = ({
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent
+        id="tx-filters-sheet"
         side={isCompactViewport ? "bottom" : "right"}
         showCloseButton={false}
         className={cn(
@@ -242,6 +243,7 @@ export const TransactionsFiltersSheet = ({
                     Type
                   </label>
                   <Select
+                    surface="v4"
                     value={draftFilters.type}
                     onValueChange={(value) => {
                       setDraftFilters((prev) => ({
@@ -251,13 +253,10 @@ export const TransactionsFiltersSheet = ({
                       setValidationError("")
                     }}
                   >
-                    <SelectTrigger
-                      id="tx-filter-type"
-                      className="h-10 w-full rounded-[11px] border-stroke bg-raised px-3 text-xs text-foreground focus:border-v3-accent"
-                    >
+                    <SelectTrigger id="tx-filter-type">
                       <SelectValue placeholder="All types" />
                     </SelectTrigger>
-                    <SelectContent className="border-stroke-strong bg-surface-solid text-foreground">
+                    <SelectContent>
                       <SelectItem value="all">All types</SelectItem>
                       <SelectItem value="income">Income</SelectItem>
                       <SelectItem value="expense">Expense</SelectItem>
@@ -274,6 +273,7 @@ export const TransactionsFiltersSheet = ({
                     Source
                   </label>
                   <Select
+                    surface="v4"
                     value={draftFilters.source}
                     onValueChange={(value) => {
                       setDraftFilters((prev) => ({
@@ -283,13 +283,10 @@ export const TransactionsFiltersSheet = ({
                       setValidationError("")
                     }}
                   >
-                    <SelectTrigger
-                      id="tx-filter-source"
-                      className="h-10 w-full rounded-[11px] border-stroke bg-raised px-3 text-xs text-foreground focus:border-v3-accent"
-                    >
+                    <SelectTrigger id="tx-filter-source">
                       <SelectValue placeholder="All sources" />
                     </SelectTrigger>
-                    <SelectContent className="border-stroke-strong bg-surface-solid text-foreground">
+                    <SelectContent>
                       <SelectItem value="all">All sources</SelectItem>
                       {(Object.keys(SOURCE_LABELS) as Array<keyof typeof SOURCE_LABELS>).map(
                         (sourceKey) => (
@@ -311,19 +308,17 @@ export const TransactionsFiltersSheet = ({
                   Account
                 </label>
                 <Select
+                  surface="v4"
                   value={draftFilters.account_id || ALL_SELECT_VALUE}
                   onValueChange={handleAccountChange}
                   disabled={isLoadingFilterOptions}
                 >
-                  <SelectTrigger
-                    id="tx-filter-account"
-                    className="h-10 w-full rounded-[11px] border-stroke bg-raised px-3 text-xs text-foreground focus:border-v3-accent"
-                  >
+                  <SelectTrigger id="tx-filter-account">
                     <SelectValue
                       placeholder={isLoadingFilterOptions ? "Loading accounts..." : "All accounts"}
                     />
                   </SelectTrigger>
-                  <SelectContent className="border-stroke-strong bg-surface-solid text-foreground">
+                  <SelectContent>
                     <SelectItem value={ALL_SELECT_VALUE}>All accounts</SelectItem>
                     {accountOptions.map((account) => (
                       <SelectItem key={account.account_id} value={String(account.account_id)}>
@@ -342,6 +337,7 @@ export const TransactionsFiltersSheet = ({
                   Category
                 </label>
                 <Select
+                  surface="v4"
                   value={draftFilters.category_id || ALL_SELECT_VALUE}
                   onValueChange={(value) => {
                     setDraftFilters((prev) => ({
@@ -352,17 +348,14 @@ export const TransactionsFiltersSheet = ({
                   }}
                   disabled={isLoadingFilterOptions}
                 >
-                  <SelectTrigger
-                    id="tx-filter-category"
-                    className="h-10 w-full rounded-[11px] border-stroke bg-raised px-3 text-xs text-foreground focus:border-v3-accent"
-                  >
+                  <SelectTrigger id="tx-filter-category">
                     <SelectValue
                       placeholder={
                         isLoadingFilterOptions ? "Loading categories..." : "All categories"
                       }
                     />
                   </SelectTrigger>
-                  <SelectContent className="border-stroke-strong bg-surface-solid text-foreground">
+                  <SelectContent>
                     <SelectItem value={ALL_SELECT_VALUE}>All categories</SelectItem>
                     {categoryOptions.map((category) => (
                       <SelectItem key={category.category_id} value={String(category.category_id)}>

@@ -205,15 +205,12 @@ export const BulkCategoryDialog = ({
               New category
             </Label>
             <Select
+              surface="v4"
               value={selectedCategoryId}
               onValueChange={onSelectedCategoryIdChange}
               disabled={isSubmitting || compatibleCategories.length === 0}
             >
-              <SelectTrigger
-                id="bulk-category-select"
-                aria-label="New category"
-                className="h-11 rounded-[12px] border-stroke-strong bg-background-alt text-xs"
-              >
+              <SelectTrigger id="bulk-category-select" aria-label="New category">
                 <SelectValue placeholder="Choose category" />
               </SelectTrigger>
               <SelectContent>

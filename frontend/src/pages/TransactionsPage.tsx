@@ -27,6 +27,7 @@ import {
   EMPTY_SELECTION_SCOPE,
   getEffectiveSelectedCount,
   getVisiblePageCheckState,
+  isAllMatchingActive,
   isRowSelectedInScope,
   removeIdsFromSelectionScope,
   summarizeCachedRowsForBulk,
@@ -61,7 +62,7 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Input } from "@/components/ui/input"
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
+import { SegmentedControl, type SegmentedControlOption } from "@/components/ui/segmented-control"
 import { api } from "@/lib/api"
 import { APP_HEADER_PRIMARY_ACTION_EVENT, type AppHeaderPrimaryActionDetail } from "@/constants/headerActions"
 import { getInlineErrorMessage } from "@/lib/errors/normalize"
@@ -91,6 +92,13 @@ const TYPE_LABELS: Record<TransactionType, string> = {
   expense: "Expense",
   savings: "Savings",
 }
+
+const TYPE_FILTER_OPTIONS: ReadonlyArray<SegmentedControlOption<TransactionTypeFilter>> = [
+  { value: "all", label: "All", ariaLabel: "All transactions" },
+  { value: "income", label: "Income", ariaLabel: "Income transactions" },
+  { value: "expense", label: "Expense", ariaLabel: "Expense transactions" },
+  { value: "savings", label: "Savings", ariaLabel: "Savings transactions" },
+]
 
 const TYPE_PILL_CLASSES: Record<TransactionType, string> = {
   income: "v3-pill-income rounded-[7px]",
@@ -183,11 +191,13 @@ export const TransactionsPage = () => {
   const [period, setPeriod] = useState<TransactionPeriodFilter>(DEFAULT_PERIOD_FILTER)
 
   useEffect(() => {
-    setMobileTransactionSelectionActive(isSelectionMode)
+    setMobileTransactionSelectionActive(
+      isSelectionMode || getEffectiveSelectedCount(selectionScope) > 0,
+    )
     return () => {
       setMobileTransactionSelectionActive(false)
     }
-  }, [isSelectionMode, setMobileTransactionSelectionActive])
+  }, [isSelectionMode, selectionScope, setMobileTransactionSelectionActive])
 
   const sortBy = useMemo<"timestamp" | "amount_minor">(() => {
     const activeSort = sorting[0]
@@ -1076,36 +1086,14 @@ export const TransactionsPage = () => {
               stackUntilXl
               className="mb-3.5"
               leftSlot={
-                <ToggleGroup
-                  type="single"
+                <SegmentedControl
                   value={appliedFilters.type}
                   onValueChange={handleTypeFilterChange}
-                  aria-label="Filter transactions by type"
-                  className="grid w-full grid-cols-4 gap-0.5 rounded-[12px] border border-stroke bg-background-alt p-[3px] md:inline-flex md:w-max"
-                >
-                  {(
-                    [
-                      { value: "all", label: "All", aria: "All transactions" },
-                      { value: "income", label: "Income", aria: "Income transactions" },
-                      { value: "expense", label: "Expense", aria: "Expense transactions" },
-                      { value: "savings", label: "Savings", aria: "Savings transactions" },
-                    ] as const
-                  ).map((tab) => (
-                    <ToggleGroupItem
-                      key={tab.value}
-                      value={tab.value}
-                      aria-label={tab.aria}
-                      className={cn(
-                        "h-auto flex-1 rounded-[9px] px-1.5 py-[9px] text-[11px] font-bold transition-colors min-[375px]:px-2.5 md:flex-none md:px-[13px]",
-                        appliedFilters.type === tab.value
-                          ? "bg-raised text-foreground shadow-[0_1px_5px_rgba(0,0,0,0.14),inset_0_1px_rgba(255,255,255,0.08)]"
-                          : "bg-transparent text-muted-foreground hover:text-foreground",
-                      )}
-                    >
-                      {tab.label}
-                    </ToggleGroupItem>
-                  ))}
-                </ToggleGroup>
+                  options={TYPE_FILTER_OPTIONS}
+                  ariaLabel="Filter transactions by type"
+                  className="grid w-full grid-cols-4 md:inline-flex md:w-max"
+                  itemClassName="flex-1 px-1 min-[375px]:px-2.5 md:flex-none md:px-[13px]"
+                />
               }
               rightSlot={
                 <div className="flex w-full items-center gap-2 xl:w-auto">
@@ -1133,23 +1121,54 @@ export const TransactionsPage = () => {
                     variant="outline"
                     size="sm"
                     onClick={handleFilterSheetOpen}
-                    aria-label="Open advanced filters"
-                    className="relative h-[39px] w-[39px] shrink-0 gap-1.5 rounded-[12px] border-stroke-strong bg-background-alt p-0 text-[11px] font-bold text-soft hover:bg-raised hover:text-foreground md:w-auto md:px-3"
+                    aria-expanded={isFilterSheetOpen}
+                    aria-controls="tx-filters-sheet"
+                    aria-label={
+                      activeFilterCount > 0
+                        ? `Advanced filters, ${activeFilterCount} active`
+                        : "Open advanced filters"
+                    }
+                    className={cn(
+                      "relative h-[39px] w-[40px] min-w-[40px] shrink-0 justify-center gap-1.5 overflow-visible rounded-[12px] border-stroke-strong bg-background-alt p-0 text-[11px] font-bold text-soft transition-[background-color,border-color,box-shadow,color] hover:bg-raised hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring focus-visible:ring-0 md:w-auto md:px-3",
+                      activeFilterCount > 0 && "v4-filter-btn-active",
+                    )}
                   >
                     <SlidersHorizontal className="size-3.5 shrink-0" aria-hidden />
                     <span className="hidden md:inline">Filters</span>
                     {activeFilterCount > 0 ? (
-                      <Badge
-                        variant="secondary"
-                        className="h-4 rounded-full bg-v3-accent px-1.5 text-[10px] font-bold text-v3-accent-foreground"
-                      >
+                      <span className="v4-filter-badge" aria-hidden>
                         {activeFilterCount}
-                      </Badge>
+                      </span>
                     ) : null}
                   </Button>
                 </div>
               }
             />
+
+            {isSelectionMode || selectedCount > 0 ? (
+              <div
+                aria-label="Selection scope"
+                className="mb-3 flex min-h-[40px] items-center justify-between gap-2 rounded-[13px] border border-stroke-strong bg-chip px-[11px] py-[9px] text-[11px] text-soft xl:hidden"
+              >
+                <strong className="font-bold text-foreground tabular-nums">
+                  {selectedCount > 0 ? `${selectedCount} selected` : "Tap transactions to select"}
+                </strong>
+                <span>
+                  {isAllMatchingActive(selectionScope) || (selectedCount === total && total > 0) ? (
+                    <span className="font-medium text-soft">All matching selected</span>
+                  ) : total > selectedCount ? (
+                    <button
+                      type="button"
+                      onClick={handleSelectAllMatching}
+                      aria-label={`Select all ${total} matching transactions`}
+                      className="cursor-pointer p-1 text-[11px] font-extrabold text-v3-accent underline underline-offset-[3px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      Select all {total} matching
+                    </button>
+                  ) : null}
+                </span>
+              </div>
+            ) : null}
 
             <TransactionsActiveFilterChips
               chips={activeFilterChips}

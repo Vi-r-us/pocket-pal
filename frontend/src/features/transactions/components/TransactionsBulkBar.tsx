@@ -1,5 +1,10 @@
-import { Download, Loader2, Tag, Trash2 } from "lucide-react"
+import { Download, Loader2, Tag, Trash2, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip"
 import {
   getEffectiveSelectedCount,
   isAllMatchingActive,
@@ -61,25 +66,25 @@ export const TransactionsBulkBar = ({
       role="region"
       aria-label="Selected transactions actions"
       className={cn(
-        "liquid-glass-strong fixed z-40 animate-in fade-in-0 slide-in-from-bottom-2 duration-standard ease-enter !w-fit !h-fit",
-        "bottom-[max(0.9375rem,env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2",
-        "grid w-[calc(100%-28px)] max-w-[440px] grid-cols-[1fr_auto] items-center gap-[9px] rounded-[22px] p-3 text-foreground",
-        "md:bottom-[21px] md:left-[calc(50%+43px)] md:flex md:w-max md:max-w-[calc(100%-114px)] md:items-center md:gap-2 md:rounded-[19px] md:px-3 md:py-[11px]",
+        "liquid-glass-strong fixed z-40 animate-in fade-in-0 slide-in-from-bottom-2 duration-standard ease-enter !h-fit !w-fit",
+        "bottom-[max(0.8125rem,env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2",
+        "flex w-[calc(100%-24px)] max-w-[440px] items-center gap-1.5 rounded-[20px] p-2.5 text-foreground",
+        "md:bottom-[21px] md:left-[calc(50%+37px)] md:w-max md:max-w-[calc(100%-110px)] md:gap-2 md:rounded-[19px] md:px-3 md:py-[11px]",
         isSidebarOpen
           ? "xl:left-[calc(50%+129.5px)] xl:max-w-[calc(100%-288px)] xl:gap-[11px]"
           : "xl:left-[calc(50%+43px)] xl:max-w-[calc(100%-114px)] xl:gap-[11px]",
       )}
     >
-      <div className="flex min-w-0 flex-col px-[5px] md:min-w-[82px] md:px-2 xl:min-w-[120px]">
-        <span className="text-xs font-bold leading-tight text-foreground tabular-nums">
+      <div className="flex min-w-0 flex-1 flex-col px-0.5 md:min-w-[78px] md:flex-none md:px-2 xl:min-w-[120px]">
+        <span className="whitespace-nowrap text-[11px] font-bold leading-tight text-foreground tabular-nums md:text-xs">
           {selectedCount} selected
         </span>
-        <span className="mt-0.5 truncate text-[10px] text-muted-foreground">
+        <span className="mt-0.5 hidden truncate text-[9px] text-muted-foreground min-[360px]:block md:text-[10px]">
           {subtitle}
         </span>
       </div>
 
-      <div className="flex items-center justify-end text-[11px] md:justify-start">
+      <div className="hidden items-center text-[11px] md:flex">
         {canUpgradeToAllMatching ? (
           <button
             type="button"
@@ -99,57 +104,88 @@ export const TransactionsBulkBar = ({
 
       <div className="hidden h-[33px] w-px shrink-0 bg-stroke-strong md:block" aria-hidden />
 
-      <div className="col-span-full grid grid-cols-3 gap-1.5 min-[375px]:gap-[7px] md:col-auto md:flex md:items-center md:gap-1.5 xl:gap-[7px]">
-        <Button
-          type="button"
-          variant="outline"
-          onClick={onOpenCategoryDialog}
-          disabled={isBusy}
-          className="h-[39px] gap-1 rounded-[12px] border-stroke-strong bg-raised px-1 text-[10px] font-bold text-foreground hover:bg-hover min-[375px]:gap-1.5 min-[375px]:px-1.5 min-[375px]:text-[11px] md:px-2.5 xl:px-3"
-        >
-          <Tag className="size-3.5 shrink-0 min-[375px]:size-[15px]" aria-hidden />
-          <span>Category</span>
-        </Button>
+      <div className="flex shrink-0 items-center gap-[5px] md:gap-1.5 xl:gap-[7px]">
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={onOpenCategoryDialog}
+              disabled={isBusy}
+              aria-label="Change category"
+              className="h-[41px] w-[34px] shrink-0 rounded-[12px] border-stroke-strong bg-raised p-0 text-[11px] font-bold text-foreground hover:bg-hover min-[360px]:w-[39px] md:h-[39px] md:w-[39px] lg:w-auto lg:gap-1.5 lg:px-2.5 xl:px-3"
+            >
+              <Tag className="size-[17px] shrink-0 lg:size-[15px]" aria-hidden />
+              <span className="hidden lg:inline">Category</span>
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent sideOffset={8} className="lg:hidden">
+            Change category
+          </TooltipContent>
+        </Tooltip>
 
-        <Button
-          type="button"
-          variant="outline"
-          onClick={onExportCsv}
-          disabled={isBusy}
-          className="h-[39px] gap-1 rounded-[12px] border-stroke-strong bg-raised px-1 text-[10px] font-bold text-foreground hover:bg-hover min-[375px]:gap-1.5 min-[375px]:px-1.5 min-[375px]:text-[11px] md:px-2.5 xl:px-3"
-        >
-          {isExporting ? (
-            <Loader2 className="size-3.5 shrink-0 animate-spin min-[375px]:size-[15px]" aria-hidden />
-          ) : (
-            <Download className="size-3.5 shrink-0 min-[375px]:size-[15px]" aria-hidden />
-          )}
-          <span>{isExporting ? "Exporting..." : "Export"}</span>
-        </Button>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={onExportCsv}
+              disabled={isBusy}
+              aria-label={isExporting ? "Exporting selected transactions" : "Export selected"}
+              className="h-[41px] w-[34px] shrink-0 rounded-[12px] border-stroke-strong bg-raised p-0 text-[11px] font-bold text-foreground hover:bg-hover min-[360px]:w-[39px] md:h-[39px] md:w-[39px] lg:w-auto lg:gap-1.5 lg:px-2.5 xl:px-3"
+            >
+              {isExporting ? (
+                <Loader2 className="size-[17px] shrink-0 animate-spin lg:size-[15px]" aria-hidden />
+              ) : (
+                <Download className="size-[17px] shrink-0 lg:size-[15px]" aria-hidden />
+              )}
+              <span className="hidden lg:inline">
+                {isExporting ? "Exporting..." : "Export"}
+              </span>
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent sideOffset={8} className="lg:hidden">
+            {isExporting ? "Exporting..." : "Export CSV"}
+          </TooltipContent>
+        </Tooltip>
 
-        <Button
-          type="button"
-          variant="outline"
-          onClick={onOpenDeleteDialog}
-          disabled={isBusy}
-          className="h-[39px] gap-1 rounded-[12px] border-stroke-strong bg-raised px-1 text-[10px] font-bold text-destructive hover:bg-destructive/12 hover:text-destructive min-[375px]:gap-1.5 min-[375px]:px-1.5 min-[375px]:text-[11px] md:px-2.5 xl:px-3"
-        >
-          <Trash2 className="size-3.5 shrink-0 min-[375px]:size-[15px]" aria-hidden />
-          <span>Delete</span>
-        </Button>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={onOpenDeleteDialog}
+              disabled={isBusy}
+              aria-label="Delete selected"
+              className="h-[41px] w-[34px] shrink-0 rounded-[12px] border-stroke-strong bg-raised p-0 text-[11px] font-bold text-destructive hover:bg-destructive/12 hover:text-destructive min-[360px]:w-[39px] md:h-[39px] md:w-[39px] lg:w-auto lg:gap-1.5 lg:px-2.5 xl:px-3"
+            >
+              <Trash2 className="size-[17px] shrink-0 lg:size-[15px]" aria-hidden />
+              <span className="hidden lg:inline">Delete</span>
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent sideOffset={8} className="lg:hidden">
+            Delete selected
+          </TooltipContent>
+        </Tooltip>
       </div>
 
-      <button
-        type="button"
-        onClick={onClearSelection}
-        disabled={isBusy}
-        aria-label="Clear selection"
-        className={cn(
-          "cursor-pointer text-[11px] font-semibold text-foreground transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50",
-          "absolute right-1 -top-[38px] rounded-[10px] border border-stroke-strong bg-surface-solid px-3 py-1.5 shadow-sm md:static md:min-h-[39px] md:border-0 md:bg-transparent md:px-2.5 md:py-2 md:text-muted-foreground md:shadow-none md:hover:text-foreground",
-        )}
-      >
-        Clear
-      </button>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <button
+            type="button"
+            onClick={onClearSelection}
+            disabled={isBusy}
+            aria-label="Clear selection"
+            className="grid h-[41px] w-[31px] shrink-0 cursor-pointer place-items-center rounded-[11px] border border-stroke-strong bg-raised p-0 text-soft transition-colors hover:bg-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 min-[360px]:w-[34px] md:h-[39px] md:w-8 lg:inline-flex lg:w-auto lg:gap-1 lg:border-0 lg:bg-transparent lg:px-2 lg:text-[11px] lg:font-semibold lg:text-muted-foreground"
+          >
+            <X className="size-[15px] shrink-0" aria-hidden />
+            <span className="hidden lg:inline">Clear</span>
+          </button>
+        </TooltipTrigger>
+        <TooltipContent sideOffset={8} className="lg:hidden">
+          Clear selection
+        </TooltipContent>
+      </Tooltip>
     </div>
   )
 }

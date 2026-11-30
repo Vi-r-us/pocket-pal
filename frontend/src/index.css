@@ -107,6 +107,11 @@
   --status-active: #248654;
   --status-inactive: var(--muted-foreground);
 
+  /* --- Liquid Glass v4 dock tokens (Frosted Pearl) --- */
+  --dock-bg: rgba(245, 250, 247, 0.96);
+  --dock-active: #d6efe0;
+  --dock-border: rgba(69, 114, 87, 0.285);
+
   /* --- Motion tokens (theme-independent) --- */
   --motion-fast: 120ms;
   --motion-standard: 220ms;
@@ -212,6 +217,11 @@
   --type-expense: #ff929c;
   --type-savings: #8cb9ff;
   --status-active: #87e1af;
+
+  /* --- Liquid Glass v4 dock tokens (Midnight Emerald) --- */
+  --dock-bg: rgba(20, 44, 32, 0.96);
+  --dock-active: rgba(114, 220, 157, 0.2);
+  --dock-border: rgba(162, 235, 186, 0.34);
 }
 
 @layer base {
@@ -731,6 +741,126 @@
     color-scheme: dark;
   }
 
+  /* --- Liquid Glass v4: Mobile Dock, Profile Card, Segmented Controls & Filter Counter --- */
+  .v4-dock-surface {
+    isolation: isolate;
+    background:
+      linear-gradient(145deg, rgba(255, 255, 255, 0.125) 0%, transparent 33%, rgba(255, 255, 255, 0.03) 100%),
+      var(--dock-bg);
+    border: 1px solid var(--dock-border);
+    box-shadow:
+      inset 0 1px 0 #ffffff,
+      0 18px 40px rgba(36, 57, 42, 0.21);
+    backdrop-filter: blur(32px) saturate(130%);
+    -webkit-backdrop-filter: blur(32px) saturate(130%);
+  }
+
+  .dark .v4-dock-surface {
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.24),
+      0 20px 45px rgba(0, 0, 0, 0.45),
+      0 0 0 1px rgba(255, 255, 255, 0.03);
+  }
+
+  .v4-profile-card {
+    border: 1px solid var(--stroke-strong);
+    border-radius: 21px;
+    background: linear-gradient(
+      140deg,
+      color-mix(in srgb, var(--surface-solid) 93%, var(--v3-accent) 7%),
+      var(--surface-solid)
+    );
+    box-shadow:
+      0 22px 65px rgba(55, 81, 67, 0.18),
+      inset 0 1px 0 var(--lg-rim);
+    backdrop-filter: blur(28px) saturate(145%);
+    -webkit-backdrop-filter: blur(28px) saturate(145%);
+  }
+
+  .dark .v4-profile-card {
+    box-shadow:
+      0 24px 70px rgba(0, 0, 0, 0.45),
+      inset 0 1px 0 var(--lg-rim);
+  }
+
+  .v4-segmented-track {
+    border-radius: 14px;
+    padding: 4px;
+    gap: 3px;
+    background: var(--background-alt);
+    border: 1px solid var(--stroke);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.03);
+  }
+
+  .v4-segmented-item {
+    border-radius: 10px;
+    font-weight: 700;
+    min-height: 35px;
+    transition:
+      background-color var(--motion-standard) var(--ease-standard),
+      color var(--motion-standard) var(--ease-standard),
+      box-shadow var(--motion-standard) var(--ease-standard);
+  }
+
+  .v4-segmented-item[aria-selected="true"],
+  .v4-segmented-item[data-state="on"],
+  .v4-segmented-item[aria-pressed="true"] {
+    background: var(--raised);
+    color: var(--foreground);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.12),
+      0 2px 7px rgba(0, 0, 0, 0.12);
+  }
+
+  .v4-filter-btn-active {
+    border-color: var(--v3-accent) !important;
+    background-color: var(--chip) !important;
+    color: var(--v3-accent) !important;
+    box-shadow:
+      inset 0 0 0 1px color-mix(in srgb, var(--v3-accent) 16%, transparent),
+      0 0 0 3px color-mix(in srgb, var(--v3-accent) 10%, transparent);
+  }
+
+  .v4-filter-badge {
+    position: absolute;
+    top: -7px;
+    right: -7px;
+    z-index: 2;
+    display: grid;
+    place-items: center;
+    min-width: 18px;
+    height: 18px;
+    padding: 0 4px;
+    border-radius: 9999px;
+    border: 2px solid var(--background);
+    background: var(--v3-accent);
+    color: var(--v3-on-accent);
+    font-size: 10px;
+    font-weight: 800;
+    line-height: 1;
+    box-shadow: 0 2px 7px rgba(0, 0, 0, 0.25);
+    pointer-events: none;
+  }
+
+  .v4-control-panel {
+    border: 1px solid var(--stroke-strong);
+    border-radius: 19px;
+    background:
+      linear-gradient(140deg, rgba(255, 255, 255, 0.067), transparent 40%),
+      var(--surface-solid);
+    box-shadow:
+      0 20px 60px rgba(37, 76, 50, 0.18),
+      inset 0 1px 0 var(--lg-rim);
+    backdrop-filter: blur(26px) saturate(145%);
+    -webkit-backdrop-filter: blur(26px) saturate(145%);
+  }
+
+  .dark .v4-control-panel {
+    box-shadow:
+      0 26px 76px rgba(0, 0, 0, 0.5),
+      inset 0 1px 0 var(--lg-rim);
+  }
+
   /* Tier 2: real edge refraction via SVG displacement, Chromium-leaning.
      Requires an SVG <filter id="liquid-refraction"> mounted in the DOM.
      Falls back to Tier 1 where backdrop-filter: url() is unsupported. */
@@ -803,7 +933,10 @@
   .v3-panel-md,
   .v3-period-popover,
   .v3-filter-drawer,
-  .v3-modal-glass {
+  .v3-modal-glass,
+  .v4-dock-surface,
+  .v4-profile-card,
+  .v4-control-panel {
     background-image: none;
     background-color: var(--surface-solid);
     border-color: var(--stroke-strong);

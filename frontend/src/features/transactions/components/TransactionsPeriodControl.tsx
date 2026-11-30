@@ -10,6 +10,7 @@ import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
+import { SegmentedControl } from "@/components/ui/segmented-control"
 import {
   Sheet,
   SheetContent,
@@ -178,33 +179,14 @@ export const TransactionsPeriodControl = ({
 
   const pickerBody = (
     <>
-      <div
-        role="tablist"
-        aria-label="Reporting period mode"
-        className="mb-3 grid grid-cols-3 gap-0.5 rounded-[12px] border border-stroke bg-background-alt p-[3px]"
-      >
-        {PERIOD_MODE_OPTIONS.map((option) => {
-          const isSelected = draft.mode === option.value
-          return (
-            <button
-              key={option.value}
-              type="button"
-              role="tab"
-              aria-selected={isSelected}
-              onClick={() => handleModeSwitch(option.value)}
-              className={cn(
-                "rounded-[9px] px-2.5 py-2 text-[11px] font-bold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                isCompactViewport ? "min-h-[38px]" : "",
-                isSelected
-                  ? "bg-raised text-foreground shadow-[0_1px_5px_rgba(0,0,0,0.14),inset_0_1px_rgba(255,255,255,0.08)]"
-                  : "text-muted-foreground hover:text-foreground",
-              )}
-            >
-              {option.label}
-            </button>
-          )
-        })}
-      </div>
+      <SegmentedControl
+        value={draft.mode}
+        onValueChange={handleModeSwitch}
+        options={PERIOD_MODE_OPTIONS}
+        ariaLabel="Reporting period mode"
+        className="mb-3 grid grid-cols-3"
+        itemClassName={isCompactViewport ? "min-h-[38px]" : ""}
+      />
 
       {draft.mode === "month" ? (
         <div>
