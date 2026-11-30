@@ -20,6 +20,10 @@
   "include": [
     "src/lib/month.ts",
     "src/features/transactions/utils/queryParams.ts",
+    "src/features/transactions/utils/presentation.ts",
+    "src/features/transactions/utils/periodAndFilters.ts",
+    "src/features/transactions/utils/noteMarkdown.ts",
+    "src/features/transactions/utils/transactionForm.ts",
     "src/features/budgets/utils.ts",
     "src/features/budgets/budgetClone.ts",
     "src/features/budgets/types.ts",

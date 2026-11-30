@@ -18,6 +18,7 @@ export type PageHeaderOverflowAction = {
 export type PageHeaderControlsConfig = {
   toolbar: ReactNode
   overflowActions?: PageHeaderOverflowAction[]
+  mobileCaption?: string
 }
 
 type PageHeaderControlsContextValue = {

@@ -34,6 +34,10 @@ type DataTableBaseProps<TData, TValue> = {
   isLoading?: boolean
   emptyMessage?: string
   className?: string
+  headerClassName?: string
+  rowClassName?: (row: TData) => string | undefined
+  onRowActivate?: (row: TData) => void
+  getRowAriaLabel?: (row: TData) => string
 }
 
 const SortingIcon = ({ direction }: { direction: false | "asc" | "desc" }) => {
@@ -56,6 +60,10 @@ export const DataTableBase = <TData, TValue>({
   isLoading = false,
   emptyMessage = "No records found.",
   className,
+  headerClassName,
+  rowClassName,
+  onRowActivate,
+  getRowAriaLabel,
 }: DataTableBaseProps<TData, TValue>) => {
   const table = useReactTable({
     data,
@@ -70,9 +78,14 @@ export const DataTableBase = <TData, TValue>({
   const rows = table.getRowModel().rows
 
   return (
-    <div className={cn("overflow-x-auto rounded-lg border", className)}>
+    <div className={cn("overflow-x-auto rounded-[15px] border border-stroke", className)}>
       <Table>
-        <TableHeader>
+        <TableHeader
+          className={cn(
+            "bg-background-alt [&_tr]:border-b [&_tr]:border-stroke [&_th]:h-[43px] [&_th]:text-[11px] [&_th]:font-semibold [&_th]:text-muted-foreground",
+            headerClassName,
+          )}
+        >
           {table.getHeaderGroups().map((headerGroup) => (
             <TableRow key={headerGroup.id}>
               {headerGroup.headers.map((header) => {
@@ -87,7 +100,7 @@ export const DataTableBase = <TData, TValue>({
                         type="button"
                         variant="ghost"
                         size="sm"
-                        className={cn("h-8", align === "right" ? "-mr-2" : "-ml-2")}
+                        className={cn("h-8 text-[11px] font-semibold", align === "right" ? "-mr-2" : "-ml-2")}
                         onClick={header.column.getToggleSortingHandler()}
                       >
                         {flexRender(header.column.columnDef.header, header.getContext())}
@@ -120,7 +133,43 @@ export const DataTableBase = <TData, TValue>({
             </TableRow>
           ) : (
             rows.map((row) => (
-              <TableRow key={row.id}>
+              <TableRow
+                key={row.id}
+                className={cn(
+                  "border-stroke transition-colors hover:bg-hover",
+                  onRowActivate && "cursor-pointer",
+                  rowClassName?.(row.original),
+                )}
+                tabIndex={onRowActivate ? 0 : undefined}
+                role={onRowActivate ? "button" : undefined}
+                aria-label={onRowActivate ? getRowAriaLabel?.(row.original) : undefined}
+                onClick={
+                  onRowActivate
+                    ? (event) => {
+                        const target = event.target as Element
+                        if (
+                          target.closest(
+                            'button, a, input, label, [role="checkbox"], [role="menuitem"]',
+                          )
+                        ) {
+                          return
+                        }
+                        onRowActivate(row.original)
+                      }
+                    : undefined
+                }
+                onKeyDown={
+                  onRowActivate
+                    ? (event) => {
+                        if (event.target !== event.currentTarget) return
+                        if (event.key === "Enter" || event.key === " ") {
+                          event.preventDefault()
+                          onRowActivate(row.original)
+                        }
+                      }
+                    : undefined
+                }
+              >
                 {row.getVisibleCells().map((cell) => (
                   <TableCell key={cell.id} className={alignClass(cell.column.columnDef.meta?.align)}>
                     {flexRender(cell.column.columnDef.cell, cell.getContext())}

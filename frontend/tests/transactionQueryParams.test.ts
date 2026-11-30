@@ -1,10 +1,10 @@
 import assert from "node:assert/strict"
 import { describe, it } from "node:test"
 import { buildTransactionQueryParams } from "@/features/transactions/utils/queryParams"
-import { DEFAULT_ADVANCED_FILTERS } from "@/types/transaction"
+import { DEFAULT_ADVANCED_FILTERS, DEFAULT_PERIOD_FILTER } from "@/types/transaction"
 
 describe("buildTransactionQueryParams", () => {
-  it("maps valid integer filters and overrides custom dates when selectedYyyyMm is set", () => {
+  it("maps valid integer filters and expands month period into date_from and date_to", () => {
     const params = buildTransactionQueryParams({
       appliedFilters: {
         ...DEFAULT_ADVANCED_FILTERS,
@@ -14,11 +14,9 @@ describe("buildTransactionQueryParams", () => {
         category_id: "abc",
         amount_min: "100",
         amount_max: "5000",
-        date_from: "2026-01-01",
-        date_to: "2026-01-31",
       },
       searchQuery: "coffee",
-      selectedYyyyMm: 202607,
+      period: { mode: "month", yyyyMm: 202607 },
       pagination: { page: 2, limit: 25, sort_by: "timestamp", sort_order: "desc" },
     })
 
@@ -38,20 +36,34 @@ describe("buildTransactionQueryParams", () => {
     })
   })
 
-  it("preserves explicit date_from and date_to when selectedYyyyMm is null", () => {
-    const params = buildTransactionQueryParams({
-      appliedFilters: {
-        ...DEFAULT_ADVANCED_FILTERS,
-        date_from: "2026-06-05",
-        date_to: "2026-06-20",
-      },
+  it("maps custom range and omits date bounds in all-time mode", () => {
+    const customBounded = buildTransactionQueryParams({
+      appliedFilters: DEFAULT_ADVANCED_FILTERS,
       searchQuery: "",
-      selectedYyyyMm: null,
+      period: { mode: "custom", dateFrom: "2026-06-05", dateTo: "2026-06-20" },
     })
 
-    assert.deepEqual(params, {
+    assert.deepEqual(customBounded, {
       date_from: "2026-06-05",
       date_to: "2026-06-20",
     })
+
+    const customStartOnly = buildTransactionQueryParams({
+      appliedFilters: DEFAULT_ADVANCED_FILTERS,
+      searchQuery: "",
+      period: { mode: "custom", dateFrom: "2026-06-05", dateTo: "" },
+    })
+
+    assert.deepEqual(customStartOnly, {
+      date_from: "2026-06-05",
+    })
+
+    const allTime = buildTransactionQueryParams({
+      appliedFilters: DEFAULT_ADVANCED_FILTERS,
+      searchQuery: "",
+      period: DEFAULT_PERIOD_FILTER,
+    })
+
+    assert.deepEqual(allTime, {})
   })
 })

@@ -1,6 +1,7 @@
 import { yyyyMmToDateRange } from "@/lib/month"
 import type {
   AdvancedFilterState,
+  TransactionPeriodFilter,
   TransactionsQueryParams,
 } from "@/types/transaction"
 
@@ -15,7 +16,7 @@ const toIntegerOrNull = (value: string) => {
 type BuildTransactionQueryParamsArgs = {
   appliedFilters: AdvancedFilterState
   searchQuery: string
-  selectedYyyyMm: number | null
+  period: TransactionPeriodFilter
   pagination?: Pick<
     TransactionsQueryParams,
     "page" | "limit" | "sort_by" | "sort_order"
@@ -25,7 +26,7 @@ type BuildTransactionQueryParamsArgs = {
 export const buildTransactionQueryParams = ({
   appliedFilters,
   searchQuery,
-  selectedYyyyMm,
+  period,
   pagination,
 }: BuildTransactionQueryParamsArgs): TransactionsQueryParams => {
   const params: TransactionsQueryParams = { ...pagination }
@@ -70,17 +71,13 @@ export const buildTransactionQueryParams = ({
     }
   }
 
-  if (selectedYyyyMm !== null) {
-    const { date_from, date_to } = yyyyMmToDateRange(selectedYyyyMm)
-    params.date_from = date_from
-    params.date_to = date_to
-  } else {
-    if (appliedFilters.date_from) {
-      params.date_from = appliedFilters.date_from
-    }
-    if (appliedFilters.date_to) {
-      params.date_to = appliedFilters.date_to
-    }
+  if (period.mode === "month") {
+    const { date_from, date_to } = yyyyMmToDateRange(period.yyyyMm)
+    if (date_from) params.date_from = date_from
+    if (date_to) params.date_to = date_to
+  } else if (period.mode === "custom") {
+    if (period.dateFrom) params.date_from = period.dateFrom
+    if (period.dateTo) params.date_to = period.dateTo
   }
 
   return params
