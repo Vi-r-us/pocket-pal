@@ -17,6 +17,7 @@ type DataTablePaginationProps = {
   onPageChange: (page: number) => void
   onLimitChange: (limit: number) => void
   limitOptions?: number[]
+  compact?: boolean
   className?: string
 }
 
@@ -28,6 +29,7 @@ export const DataTablePagination = ({
   onPageChange,
   onLimitChange,
   limitOptions = [10, 20, 50, 100],
+  compact = false,
   className,
 }: DataTablePaginationProps) => {
   const safePage = Math.max(page, 1)
@@ -42,12 +44,13 @@ export const DataTablePagination = ({
   return (
     <div
       className={cn(
-        "flex flex-col gap-3 border-t pt-3 text-sm sm:flex-row sm:items-center sm:justify-between",
-        className
+        "flex flex-wrap items-center justify-between gap-2.5 border-t border-stroke pt-3.5 text-xs text-muted-foreground",
+        compact && "border-t-0 pt-2 text-[11px]",
+        className,
       )}
     >
-      <div className="flex items-center gap-3 text-muted-foreground">
-        <span>
+      <div className="flex flex-wrap items-center gap-3">
+        <span className="tabular-nums">
           Showing {startItem}-{endItem} of {total}
         </span>
         <div className="flex items-center gap-2">
@@ -61,7 +64,7 @@ export const DataTablePagination = ({
               }
             }}
           >
-            <SelectTrigger size="sm" className="w-[78px]">
+            <SelectTrigger size="sm" className="h-[29px] w-[72px] rounded-[9px] border-stroke bg-background-alt text-soft">
               <SelectValue />
             </SelectTrigger>
             <SelectContent align="end">
@@ -76,23 +79,27 @@ export const DataTablePagination = ({
       </div>
 
       <div className="flex items-center justify-end gap-1.5">
-        <span className="mr-1 text-muted-foreground">
-          Page {safePage} of {Math.max(totalPages, 1)}
+        <span className="mr-1 tabular-nums text-muted-foreground">
+          {compact ? `${safePage} / ${safeTotalPages}` : `Page ${safePage} of ${safeTotalPages}`}
         </span>
+        {!compact ? (
+          <Button
+            type="button"
+            variant="outline"
+            size="icon-sm"
+            className="size-[29px] rounded-[9px] border-stroke bg-background-alt text-soft hover:bg-raised"
+            onClick={() => onPageChange(1)}
+            disabled={!canGoPrev}
+            aria-label="First page"
+          >
+            <ChevronsLeft className="size-4" aria-hidden />
+          </Button>
+        ) : null}
         <Button
           type="button"
           variant="outline"
           size="icon-sm"
-          onClick={() => onPageChange(1)}
-          disabled={!canGoPrev}
-          aria-label="First page"
-        >
-          <ChevronsLeft className="size-4" aria-hidden />
-        </Button>
-        <Button
-          type="button"
-          variant="outline"
-          size="icon-sm"
+          className="size-[29px] rounded-[9px] border-stroke bg-background-alt text-soft hover:bg-raised"
           onClick={() => onPageChange(safePage - 1)}
           disabled={!canGoPrev}
           aria-label="Previous page"
@@ -103,22 +110,26 @@ export const DataTablePagination = ({
           type="button"
           variant="outline"
           size="icon-sm"
+          className="size-[29px] rounded-[9px] border-stroke bg-background-alt text-soft hover:bg-raised"
           onClick={() => onPageChange(safePage + 1)}
           disabled={!canGoNext}
           aria-label="Next page"
         >
           <ChevronRight className="size-4" aria-hidden />
         </Button>
-        <Button
-          type="button"
-          variant="outline"
-          size="icon-sm"
-          onClick={() => onPageChange(safeTotalPages)}
-          disabled={!canGoNext}
-          aria-label="Last page"
-        >
-          <ChevronsRight className="size-4" aria-hidden />
-        </Button>
+        {!compact ? (
+          <Button
+            type="button"
+            variant="outline"
+            size="icon-sm"
+            className="size-[29px] rounded-[9px] border-stroke bg-background-alt text-soft hover:bg-raised"
+            onClick={() => onPageChange(safeTotalPages)}
+            disabled={!canGoNext}
+            aria-label="Last page"
+          >
+            <ChevronsRight className="size-4" aria-hidden />
+          </Button>
+        ) : null}
       </div>
     </div>
   )

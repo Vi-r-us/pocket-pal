@@ -11,22 +11,28 @@ type TransactionRowActionsProps = {
   onEdit: () => void
   onClone: () => void
   onDelete: () => void
+  isEditDisabled?: boolean
 }
 
 export const TransactionRowActions = ({
   onEdit,
   onClone,
   onDelete,
+  isEditDisabled = false,
 }: TransactionRowActionsProps) => {
   return (
-    <DropdownMenu >
+    <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <Button type="button" size="icon-sm" variant="ghost" aria-label="Open transaction actions">
           <MoreHorizontal className="size-4" aria-hidden />
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-44">
-        <DropdownMenuItem onClick={onEdit}>
+        <DropdownMenuItem
+          onClick={isEditDisabled ? undefined : onEdit}
+          disabled={isEditDisabled}
+          title={isEditDisabled ? "Managed via primary transfer" : undefined}
+        >
           <Pencil className="size-4" aria-hidden />
           Edit
         </DropdownMenuItem>

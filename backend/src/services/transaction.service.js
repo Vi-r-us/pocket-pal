@@ -4,7 +4,9 @@ import logger from "../utils/logger.js";
 import ApiError from "../utils/ApiError.js";
 import { Op, fn, col, where as sequelizeWhere } from "sequelize";
 import { sequelize } from "../db/sequelize.js";
-import { Account, Category, CategoryGroup, Currency, FXRate, Transaction, User } from "../models/index.js";
+import { Account, Category, CategoryGroup, Currency, FXRate, Transaction, User, UserHiddenCategory } from "../models/index.js";
+import { createLog } from "./log.service.js";
+import { serializeTransactionsToCsv } from "../utils/transactionCsv.js";
 import { getOrFetchRate } from "./fx.service.js";
 import { sanitizeDate } from "../utils/sanitize.js";
 import { TRANSACTION_TYPE_NORMALIZATION_MAP } from "../constants/constants.js";
@@ -21,6 +23,19 @@ import {
   isPrimarySavingsContribution,
 } from "../utils/savingsTransaction.js";
 import { buildAmortizationMetadata, getAmortizationGroupId } from "../utils/amortizationTransaction.js";
+import {
+  normalizeAndValidateTransactionNotes,
+  redactTransactionLogData,
+} from "../utils/transactionNotes.js";
+
+function resolveValidatedNotes(rawNotes) {
+  if (rawNotes === undefined) return undefined;
+  const { canonical, error } = normalizeAndValidateTransactionNotes(rawNotes);
+  if (error) {
+    throw new ApiError(400, error);
+  }
+  return canonical;
+}
 
 /**
  * Resolve base currency for a user: user.base_currency if set and valid, else account.currency_code.
@@ -78,7 +93,11 @@ function buildTransactionsWhere(userId, params = {}) {
   }
 
   if (q && q.trim()) {
-    where.description = { [Op.iLike]: `%${q.trim()}%` };
+    const pattern = `%${q.trim()}%`;
+    where[Op.or] = [
+      { description: { [Op.iLike]: pattern } },
+      { notes: { [Op.iLike]: pattern } },
+    ];
   }
 
   if (date_from != null || date_to != null) {
@@ -104,12 +123,13 @@ function buildTransactionsWhere(userId, params = {}) {
   return where;
 }
 
-async function resolveCategory(userId, categoryId) {
+async function resolveCategory(userId, categoryId, dbTransaction = null) {
   const category = await Category.findOne({
     where: {
       category_id: categoryId,
       [Op.or]: [{ user_id: null }, { user_id: userId }],
     },
+    ...(dbTransaction ? { transaction: dbTransaction } : {}),
   });
   if (!category) {
     throw new ApiError(404, "Category not found");
@@ -230,6 +250,8 @@ async function createSavingsAllocateTransaction(userId, data, account, category,
     ...buildAllocateMetadata(),
   };
 
+  const notes = resolveValidatedNotes(data.notes) ?? null;
+
   const transaction = await Transaction.create({
     user_id: userId,
     account_id: data.account_id,
@@ -242,6 +264,7 @@ async function createSavingsAllocateTransaction(userId, data, account, category,
     type: normalizedType,
     source: data.source || "manual",
     description: data.description ?? "",
+    notes,
     metadata,
     timestamp,
     accounting_date: data.accounting_date ?? null,
@@ -270,6 +293,8 @@ async function createSavingsExternalTransfer(userId, data, account, category, no
     ...buildExternalTransferMetadata(),
   };
 
+  const notes = resolveValidatedNotes(data.notes) ?? null;
+
   return sequelize.transaction(async (dbTransaction) => {
     const transaction = await Transaction.create(
       {
@@ -284,6 +309,7 @@ async function createSavingsExternalTransfer(userId, data, account, category, no
         type: normalizedType,
         source: data.source || "manual",
         description: data.description ?? "",
+        notes,
         metadata,
         timestamp,
         accounting_date: data.accounting_date ?? null,
@@ -316,6 +342,7 @@ async function createSavingsTransferPair(userId, data, account, category, normal
 
   const timestamp = data.timestamp || new Date();
   const transferGroupId = randomUUID();
+  const notes = resolveValidatedNotes(data.notes) ?? null;
 
   return sequelize.transaction(async (dbTransaction) => {
     const { baseCurrency, amountBaseMinor, fxRate } = await computeFxSnapshot(userId, {
@@ -346,6 +373,7 @@ async function createSavingsTransferPair(userId, data, account, category, normal
         type: normalizedType,
         source: data.source || "manual",
         description: data.description ?? "",
+        notes,
         metadata: primaryMetadata,
         timestamp,
         accounting_date: data.accounting_date ?? null,
@@ -377,6 +405,7 @@ async function createSavingsTransferPair(userId, data, account, category, normal
         type: normalizedType,
         source: "transfer",
         description: `Transfer from ${account.name}`,
+        notes: null,
         metadata: buildMirrorTransferMetadata({
           transferGroupId,
           primaryTransactionId: primary.transaction_id,
@@ -433,6 +462,7 @@ async function createAmortizedTransaction(userId, data, account, normalizedType)
   });
   const fromCurrencyRow = await Currency.findByPk(currency);
   const baseCurrencyRow = await Currency.findByPk(baseCurrency);
+  const notes = resolveValidatedNotes(data.notes) ?? null;
 
   return sequelize.transaction(async (dbTransaction) => {
     let firstSlice = null;
@@ -464,6 +494,7 @@ async function createAmortizedTransaction(userId, data, account, normalizedType)
           type: normalizedType,
           source: data.source || "manual",
           description: data.description ?? "",
+          notes,
           metadata,
           timestamp,
           accounting_date: accountingDate,
@@ -484,7 +515,7 @@ async function createAmortizedTransaction(userId, data, account, normalizedType)
  * Create a transaction and store snapshot (base_currency, amount_base_minor, fx_rate_id). Updates account balance.
  */
 async function createTransaction(userId, data) {
-  logger.info({ userId, data }, "createTransaction called");
+  logger.info({ userId, data: redactTransactionLogData(data) }, "createTransaction called");
 
   if (userId === undefined || userId === null || userId === "") {
     throw new ApiError(400, "User ID is required");
@@ -541,6 +572,8 @@ async function createTransaction(userId, data) {
       timestamp,
     });
 
+    const notes = resolveValidatedNotes(data.notes) ?? null;
+
     const transaction = await Transaction.create({
       user_id: userId,
       account_id: data.account_id,
@@ -553,6 +586,7 @@ async function createTransaction(userId, data) {
       type: normalizedType,
       source: data.source || "manual",
       description: data.description ?? "",
+      notes,
       metadata: data.metadata ?? null,
       timestamp,
       accounting_date: data.accounting_date ?? null,
@@ -592,6 +626,7 @@ const mapTransactionListDTO = (transaction) => {
     type: normalizeTransactionType(tx.type),
     source: tx.source,
     description: tx.description,
+    notes: tx.notes ?? null,
     metadata: tx.metadata,
     timestamp: tx.timestamp,
     accounting_date: tx.accounting_date ?? null,
@@ -613,6 +648,7 @@ const mapTransactionDetailDTO = (transaction) => {
     type: normalizeTransactionType(tx.type),
     source: tx.source,
     description: tx.description,
+    notes: tx.notes ?? null,
     metadata: tx.metadata,
     timestamp: tx.timestamp,
     accounting_date: tx.accounting_date ?? null,
@@ -810,8 +846,7 @@ function isTransferSavingsTransaction(transaction) {
 }
 
 function assertTransferEditableFields(transaction, data) {
-  const metadata = getTransactionMetadata(transaction);
-  if (!isTransferSavingsTransaction(transaction) || !isInternalTransferSavings(metadata)) return;
+  if (!isTransferSavingsTransaction(transaction) || !isInternalTransferSavings(transaction)) return;
 
   const blockedFields = ["account_id", "amount_minor", "currency", "type", "category_id"];
   const attempted = blockedFields.filter((field) => data[field] !== undefined);
@@ -840,7 +875,7 @@ function assertAmortizationEditableFields(transaction, data) {
  * Update transaction (only safe fields). Only owner can update.
  */
 async function updateTransaction(userId, transactionId, data) {
-  logger.info({ userId, transactionId, data }, "updateTransaction called");
+  logger.info({ userId, transactionId, data: redactTransactionLogData(data) }, "updateTransaction called");
 
   if (userId === undefined || userId === null || userId === "") {
     throw new ApiError(400, "User ID is required");
@@ -899,6 +934,7 @@ async function updateTransaction(userId, transactionId, data) {
 
     const allowed = {};
     if (data.description !== undefined) allowed.description = data.description;
+    if (data.notes !== undefined) allowed.notes = resolveValidatedNotes(data.notes) ?? null;
     if (data.metadata !== undefined) allowed.metadata = data.metadata;
     if (data.source !== undefined) allowed.source = data.source;
     if (data.timestamp !== undefined) allowed.timestamp = data.timestamp;
@@ -952,7 +988,7 @@ async function updateTransaction(userId, transactionId, data) {
 
     if (
       isTransferSavingsTransaction(transaction) &&
-      isInternalTransferSavings(metadata) &&
+      isInternalTransferSavings(transaction) &&
       data.timestamp !== undefined
     ) {
       const groupId = metadata.transfer_group_id;
@@ -1023,6 +1059,462 @@ async function deleteTransaction(userId, transactionId) {
   }
 }
 
+async function resolveScopedTransactions(
+  userId,
+  scope,
+  { dbTransaction = null, include = [], order = [["transaction_id", "ASC"]], checkExpectedTotal = false } = {}
+) {
+  if (!scope || (scope.mode !== "ids" && scope.mode !== "filter")) {
+    throw new ApiError(400, "Invalid bulk selection scope");
+  }
+
+  const txOpts = dbTransaction ? { transaction: dbTransaction } : {};
+
+  if (scope.mode === "ids") {
+    const uniqueIds = [...new Set((scope.transaction_ids || []).map((id) => Number(id)))].filter(
+      (id) => Number.isInteger(id) && id > 0
+    );
+    if (uniqueIds.length === 0) {
+      throw new ApiError(400, "Select at least 1 transaction");
+    }
+
+    const rows = await Transaction.findAll({
+      where: {
+        user_id: userId,
+        transaction_id: { [Op.in]: uniqueIds },
+      },
+      include,
+      order,
+      ...txOpts,
+    });
+
+    if (rows.length !== uniqueIds.length) {
+      throw new ApiError(404, "One or more selected transactions could not be found");
+    }
+
+    return { rows, matchedTotal: rows.length };
+  }
+
+  const where = buildTransactionsWhere(userId, scope.filters || {});
+  const totalMatching = await Transaction.count({ where, ...txOpts });
+
+  if (checkExpectedTotal && scope.expected_total != null && Number(totalMatching) !== Number(scope.expected_total)) {
+    throw new ApiError(
+      409,
+      `Matching transactions changed (${scope.expected_total} expected, ${totalMatching} found). Refresh and review your selection before continuing.`
+    );
+  }
+
+  const uniqueExcluded = [...new Set((scope.exclude_ids || []).map((id) => Number(id)))].filter(
+    (id) => Number.isInteger(id) && id > 0
+  );
+  const selectionWhere =
+    uniqueExcluded.length > 0 ? { ...where, transaction_id: { [Op.notIn]: uniqueExcluded } } : where;
+
+  const rows = await Transaction.findAll({
+    where: selectionWhere,
+    include,
+    order,
+    ...txOpts,
+  });
+
+  if (!rows || rows.length === 0) {
+    throw new ApiError(400, "No matching transactions selected");
+  }
+
+  return { rows, matchedTotal: totalMatching };
+}
+
+async function collectLinkedTransactionGroup(userId, selectedRows, dbTransaction = null) {
+  const byId = new Map();
+  const transferGroupIds = new Set();
+  const amortizationGroupIds = new Set();
+
+  for (const tx of selectedRows) {
+    byId.set(Number(tx.transaction_id), tx);
+    const meta = getTransactionMetadata(tx);
+    if (meta.transfer_group_id) {
+      transferGroupIds.add(String(meta.transfer_group_id));
+    }
+    const amortGroupId = getAmortizationGroupId(meta);
+    if (amortGroupId) {
+      amortizationGroupIds.add(String(amortGroupId));
+    }
+  }
+
+  const groupConditions = [];
+  for (const groupId of transferGroupIds) {
+    groupConditions.push({ metadata: { [Op.contains]: { transfer_group_id: groupId } } });
+  }
+  for (const groupId of amortizationGroupIds) {
+    groupConditions.push({ metadata: { [Op.contains]: { amortization: { group_id: groupId } } } });
+  }
+
+  if (groupConditions.length > 0) {
+    const linkedRows = await Transaction.findAll({
+      where: {
+        user_id: userId,
+        [Op.or]: groupConditions,
+      },
+      ...(dbTransaction ? { transaction: dbTransaction } : {}),
+    });
+    for (const linkedTx of linkedRows || []) {
+      byId.set(Number(linkedTx.transaction_id), linkedTx);
+    }
+  }
+
+  const allAffectedRows = Array.from(byId.values()).sort(
+    (left, right) =>
+      Number(left.account_id) - Number(right.account_id) ||
+      Number(left.transaction_id) - Number(right.transaction_id)
+  );
+  const linkedExtraCount = Math.max(0, allAffectedRows.length - selectedRows.length);
+  return { allAffectedRows, linkedExtraCount };
+}
+
+function inspectBulkSelectionMetadata(rows, { effectiveDeleteCount, linkedExtraCount }) {
+  const distinctTypes = [...new Set(rows.map((tx) => normalizeTransactionType(tx.type)))];
+  const hasMixedTypes = distinctTypes.length > 1;
+  const hasMirrorLeg = rows.some((tx) => getTransactionMetadata(tx).transfer_leg === "mirror");
+  const hasInternalTransfer = rows.some((tx) => {
+    return isTransferSavingsTransaction(tx) && isInternalTransferSavings(tx);
+  });
+  const hasAmortizedSlice = rows.some((tx) => Boolean(getAmortizationGroupId(tx)));
+
+  let recategorizeBlockReason = null;
+  if (hasMixedTypes) {
+    recategorizeBlockReason = "mixed_types";
+  } else if (hasMirrorLeg || hasInternalTransfer || hasAmortizedSlice) {
+    recategorizeBlockReason = "linked_transactions";
+  }
+
+  const firstCategoryId = rows[0]?.category_id != null ? Number(rows[0].category_id) : null;
+  const commonCategoryId =
+    firstCategoryId != null && rows.every((tx) => Number(tx.category_id) === firstCategoryId)
+      ? firstCategoryId
+      : null;
+
+  return {
+    matched_count: rows.length,
+    effective_delete_count: effectiveDeleteCount,
+    linked_extra_count: linkedExtraCount,
+    distinct_types: distinctTypes,
+    has_mixed_types: hasMixedTypes,
+    has_internal_transfer: hasInternalTransfer,
+    has_mirror_leg: hasMirrorLeg,
+    has_amortized_slice: hasAmortizedSlice,
+    can_bulk_recategorize: !hasMixedTypes && distinctTypes.length === 1 && !recategorizeBlockReason,
+    recategorize_block_reason: recategorizeBlockReason,
+    common_category_id: commonCategoryId,
+  };
+}
+
+/**
+ * Preview bulk selection scope before destructive delete or category reassignment.
+ */
+async function previewBulkTransactions(userId, { scope }) {
+  logger.info({ userId, scopeMode: scope?.mode }, "previewBulkTransactions called");
+
+  if (userId === undefined || userId === null || userId === "") {
+    throw new ApiError(400, "User ID is required");
+  }
+
+  try {
+    const { rows } = await resolveScopedTransactions(userId, scope, { checkExpectedTotal: false });
+    const { allAffectedRows, linkedExtraCount } = await collectLinkedTransactionGroup(userId, rows);
+    return inspectBulkSelectionMetadata(rows, {
+      effectiveDeleteCount: allAffectedRows.length,
+      linkedExtraCount,
+    });
+  } catch (err) {
+    if (err instanceof ApiError) throw err;
+    throw handleServerError(err, "Error previewing bulk transaction selection", 500);
+  }
+}
+
+/**
+ * Atomically update category_id for eligible compatible transactions.
+ * Rejects mixed types, internal transfers, mirror legs, and spread expense slices.
+ */
+async function bulkUpdateTransactionCategory(userId, { scope, category_id }) {
+  logger.info({ userId, scopeMode: scope?.mode, categoryId: category_id }, "bulkUpdateTransactionCategory called");
+
+  if (userId === undefined || userId === null || userId === "") {
+    throw new ApiError(400, "User ID is required");
+  }
+
+  try {
+    const result = await sequelize.transaction(async (dbTransaction) => {
+      const { rows } = await resolveScopedTransactions(userId, scope, {
+        dbTransaction,
+        checkExpectedTotal: true,
+      });
+
+      const distinctTypes = [...new Set(rows.map((tx) => normalizeTransactionType(tx.type)))];
+      if (distinctTypes.length !== 1) {
+        throw new ApiError(400, "Bulk category changes require transactions of a single type");
+      }
+      const singleType = distinctTypes[0];
+
+      for (const tx of rows) {
+        const meta = getTransactionMetadata(tx);
+        if (meta.transfer_leg === "mirror") {
+          throw new ApiError(400, "Transfer mirror transactions cannot be edited directly");
+        }
+        assertTransferEditableFields(tx, { category_id });
+        assertAmortizationEditableFields(tx, { category_id });
+      }
+
+      const category = await resolveCategory(userId, category_id, dbTransaction);
+      if (category.is_active === false) {
+        throw new ApiError(400, "Selected category is not active");
+      }
+
+      const hiddenCategory = await UserHiddenCategory.findOne({
+        where: { user_id: userId, category_id },
+        transaction: dbTransaction,
+      });
+      if (hiddenCategory) {
+        throw new ApiError(400, "Selected category is hidden");
+      }
+
+      if (category.type && normalizeTransactionType(category.type) !== singleType) {
+        throw new ApiError(400, "Selected category type does not match transaction type");
+      }
+
+      const targetIds = rows.map((tx) => Number(tx.transaction_id));
+      await Transaction.update(
+        { category_id },
+        {
+          where: {
+            user_id: userId,
+            transaction_id: { [Op.in]: targetIds },
+          },
+          transaction: dbTransaction,
+        }
+      );
+
+      return {
+        updated_count: targetIds.length,
+        category_id,
+        transaction_type: singleType,
+      };
+    });
+
+    try {
+      void createLog({
+        user_id: userId,
+        log_type: "audit",
+        action: "transaction_bulk_category",
+        entity: "transactions",
+        details: {
+          updated_count: result.updated_count,
+          category_id: result.category_id,
+          transaction_type: result.transaction_type,
+          scope_mode: scope.mode,
+        },
+      });
+    } catch {
+      // Non-blocking audit log failure must not break committed mutation
+    }
+
+    logger.info({ userId, ...result }, "Bulk category update committed");
+    return result;
+  } catch (err) {
+    if (err instanceof ApiError) throw err;
+    throw handleServerError(err, "Error updating transaction categories", 500);
+  }
+}
+
+/**
+ * Atomically soft-delete selected transactions and linked transfer/amortization groups,
+ * reversing each affected account balance deterministically in a single DB transaction.
+ */
+async function bulkDeleteTransactions(userId, { scope }) {
+  logger.info({ userId, scopeMode: scope?.mode }, "bulkDeleteTransactions called");
+
+  if (userId === undefined || userId === null || userId === "") {
+    throw new ApiError(400, "User ID is required");
+  }
+
+  try {
+    const result = await sequelize.transaction(async (dbTransaction) => {
+      const { rows } = await resolveScopedTransactions(userId, scope, {
+        dbTransaction,
+        checkExpectedTotal: true,
+      });
+
+      const { allAffectedRows, linkedExtraCount } = await collectLinkedTransactionGroup(userId, rows, dbTransaction);
+      const reversalsByAccountId = new Map();
+      const affectedIds = [];
+
+      for (const leg of allAffectedRows) {
+        affectedIds.push(Number(leg.transaction_id));
+        const reverseDelta = -getBalanceDeltaFromTransaction(leg);
+        if (reverseDelta !== 0) {
+          const accountId = Number(leg.account_id);
+          reversalsByAccountId.set(accountId, (reversalsByAccountId.get(accountId) || 0) + reverseDelta);
+        }
+      }
+
+      const sortedAccountIds = Array.from(reversalsByAccountId.keys()).sort((left, right) => left - right);
+      if (sortedAccountIds.length > 0) {
+        const accounts = await Account.findAll({
+          where: {
+            user_id: userId,
+            account_id: { [Op.in]: sortedAccountIds },
+          },
+          order: [["account_id", "ASC"]],
+          transaction: dbTransaction,
+        });
+
+        const accountById = new Map((accounts || []).map((acc) => [Number(acc.account_id), acc]));
+        for (const accountId of sortedAccountIds) {
+          const delta = reversalsByAccountId.get(accountId) || 0;
+          const account = accountById.get(accountId);
+          if (account && delta !== 0) {
+            await applyBalanceDelta(account, delta, dbTransaction);
+          }
+        }
+      }
+
+      await Transaction.destroy({
+        where: {
+          user_id: userId,
+          transaction_id: { [Op.in]: affectedIds },
+        },
+        transaction: dbTransaction,
+      });
+
+      return {
+        requested_count: rows.length,
+        deleted_count: affectedIds.length,
+        linked_extra_count: linkedExtraCount,
+        affected_account_ids: sortedAccountIds,
+      };
+    });
+
+    try {
+      void createLog({
+        user_id: userId,
+        log_type: "audit",
+        action: "transaction_bulk_delete",
+        entity: "transactions",
+        details: {
+          requested_count: result.requested_count,
+          deleted_count: result.deleted_count,
+          linked_extra_count: result.linked_extra_count,
+          scope_mode: scope.mode,
+        },
+      });
+    } catch {
+      // Non-blocking audit log failure must not break committed mutation
+    }
+
+    logger.info({ userId, ...result }, "Bulk transactions deleted");
+    return result;
+  } catch (err) {
+    if (err instanceof ApiError) throw err;
+    throw handleServerError(err, "Error deleting selected transactions", 500);
+  }
+}
+
+/**
+ * Export user-owned transactions in the active selection scope to RFC 4180 CSV.
+ */
+async function exportTransactionsCsv(userId, { scope, sort_by = "timestamp", sort_order = "desc" }) {
+  logger.info({ userId, scopeMode: scope?.mode }, "exportTransactionsCsv called");
+
+  if (userId === undefined || userId === null || userId === "") {
+    throw new ApiError(400, "User ID is required");
+  }
+
+  try {
+    const sortColumn = sort_by === "amount_minor" ? "amount_minor" : "timestamp";
+    const sortDirection = String(sort_order).toUpperCase() === "ASC" ? "ASC" : "DESC";
+
+    const { rows } = await resolveScopedTransactions(userId, scope, {
+      include: [accountInclude, categoryInclude],
+      order: [
+        [sortColumn, sortDirection],
+        ["transaction_id", sortDirection],
+      ],
+      checkExpectedTotal: false,
+    });
+
+    const currencyCodes = [
+      ...new Set(
+        rows
+          .map((tx) => String(tx.currency || "").trim().toUpperCase())
+          .filter(Boolean)
+      ),
+    ];
+
+    const minorUnitByCurrency = new Map();
+    if (currencyCodes.length > 0) {
+      const currencyRows = await Currency.findAll({
+        where: { code: { [Op.in]: currencyCodes } },
+        attributes: ["code", "minor_unit"],
+        raw: true,
+      });
+      for (const cur of currencyRows || []) {
+        minorUnitByCurrency.set(String(cur.code).toUpperCase(), Number(cur.minor_unit ?? 2));
+      }
+    }
+
+    const destAccountIds = [
+      ...new Set(
+        rows
+          .map((tx) => getTransactionMetadata(tx).destination_account_id)
+          .filter((id) => id != null)
+          .map(Number)
+      ),
+    ];
+
+    const accountNameMap = new Map();
+    if (destAccountIds.length > 0) {
+      const destAccounts = await Account.findAll({
+        where: {
+          user_id: userId,
+          account_id: { [Op.in]: destAccountIds },
+        },
+        attributes: ["account_id", "name"],
+        raw: true,
+      });
+      for (const acc of destAccounts || []) {
+        accountNameMap.set(Number(acc.account_id), acc.name);
+      }
+    }
+
+    const csv = serializeTransactionsToCsv(rows, {
+      minorUnitByCurrency,
+      accountNameMap,
+    });
+
+    try {
+      void createLog({
+        user_id: userId,
+        log_type: "audit",
+        action: "transaction_export",
+        entity: "transactions",
+        details: { count: rows.length, scope_mode: scope.mode },
+      });
+    } catch {
+      // Non-blocking audit log failure
+    }
+
+    const dateStamp = new Date().toISOString().slice(0, 10);
+    return {
+      csv,
+      count: rows.length,
+      filename: `pocketpal-transactions-${dateStamp}.csv`,
+    };
+  } catch (err) {
+    if (err instanceof ApiError) throw err;
+    throw handleServerError(err, "Error exporting transactions", 500);
+  }
+}
+
 export {
   createTransaction,
   fetchTransactions,
@@ -1030,6 +1522,10 @@ export {
   fetchTransaction,
   updateTransaction,
   deleteTransaction,
+  previewBulkTransactions,
+  bulkUpdateTransactionCategory,
+  bulkDeleteTransactions,
+  exportTransactionsCsv,
   resolveBaseCurrency,
   computeAmountBaseMinor,
   isPrimarySavingsContribution,

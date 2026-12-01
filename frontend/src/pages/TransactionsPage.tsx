@@ -1,63 +1,91 @@
-import { type ChangeEvent, type KeyboardEvent, useEffect, useMemo, useState } from "react"
-import { ArrowLeftRight, BanknoteArrowDown, BanknoteArrowUp, Filter, Hash, Loader2, Search, Trash2, X } from "lucide-react"
+import { type ChangeEvent, createElement, type KeyboardEvent, useCallback, useEffect, useMemo, useState } from "react"
+import { useQueryClient } from "@tanstack/react-query"
+import { Loader2, Search, SlidersHorizontal, StickyNote } from "lucide-react"
+import { toast } from "sonner"
 import { type ColumnDef, functionalUpdate, type OnChangeFn, type SortingState } from "@tanstack/react-table"
 import {
+  BulkCategoryDialog,
+  BulkDeleteDialog,
   CreateTransactionModal,
+  TransactionDetailSheet,
+  TransactionInspectorPanel,
   type TransactionModalMode,
   TransactionRowActions,
+  TransactionsActiveFilterChips,
+  TransactionsActivityFeed,
+  TransactionsBulkBar,
   TransactionsFiltersSheet,
+  TransactionsPeriodControl,
+  TransactionsSummaryGrid,
 } from "@/features/transactions/components"
-import { MetricStatCard } from "@/components/cards/MetricStatCard"
-import { MonthPickerField } from "@/components/MonthPickerField"
 import { DataTableBase, DataTablePagination, DataTableToolbar } from "@/components/data-table"
 import { GridItem } from "@/components/layout/GridItem"
-import { AppModal } from "@/components/modals"
 import { usePageHeaderControls } from "@/contexts/PageHeaderControlsContext"
+import {
+  activateAllMatchingScope,
+  buildBulkApiScope,
+  EMPTY_SELECTION_SCOPE,
+  getEffectiveSelectedCount,
+  getVisiblePageCheckState,
+  isAllMatchingActive,
+  isRowSelectedInScope,
+  removeIdsFromSelectionScope,
+  summarizeCachedRowsForBulk,
+  toBulkFilterPayload,
+  togglePageInScope,
+  toggleTransactionInScope,
+  triggerCsvBlobDownload,
+} from "@/features/transactions/utils/bulkSelection"
+import {
+  formatShortDateLabel,
+  formatSignedMinorCurrency,
+  formatSourceLabel,
+  formatTimeLabel,
+  getAmortizationBadgeLabel,
+  getSavingsTransferBadgeLabel,
+  toMinorNumber,
+  type TransactionTableRow,
+} from "@/features/transactions/utils/presentation"
+import {
+  buildActiveFilterChips,
+  getAdvancedFilterCount,
+  resolveAmountCurrencyScope,
+  type ActiveFilterChipKey,
+} from "@/features/transactions/utils/periodAndFilters"
+import { hasNonEmptyNotes } from "@/features/transactions/utils/noteMarkdown"
 import { buildTransactionQueryParams } from "@/features/transactions/utils/queryParams"
+import {
+  getTransactionEditConstraints,
+  hasLinkedDeletionEffects,
+} from "@/features/transactions/utils/transactionForm"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Card, CardContent } from "@/components/ui/card"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Input } from "@/components/ui/input"
-import { Skeleton } from "@/components/ui/skeleton"
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
+import { SegmentedControl, type SegmentedControlOption } from "@/components/ui/segmented-control"
 import { api } from "@/lib/api"
 import { APP_HEADER_PRIMARY_ACTION_EVENT, type AppHeaderPrimaryActionDetail } from "@/constants/headerActions"
 import { getInlineErrorMessage } from "@/lib/errors/normalize"
-import { inputValueToYyyyMm, yyyyMmToInputValue } from "@/lib/month"
 import { resolveCategoryIcon } from "@/lib/categoryIcons"
 import { cn } from "@/lib/utils"
-import { DEFAULT_ADVANCED_FILTERS, getAmortizationMeta } from "@/types/transaction"
+import { useUIStore } from "@/stores/useUIStore"
+import { DEFAULT_ADVANCED_FILTERS, DEFAULT_PERIOD_FILTER } from "@/types/transaction"
 import type {
   AccountFilterOption,
   AdvancedFilterState,
   ApiSuccess,
+  BulkCategoryUpdateData,
+  BulkDeleteData,
+  BulkPreviewData,
   CategoryFilterOption,
   TransactionListItem,
+  TransactionPeriodFilter,
+  TransactionSelectionScope,
   TransactionSummaryData,
   TransactionsListData,
-  TransactionTypeFilter,
   TransactionType,
+  TransactionTypeFilter,
 } from "@/types/transaction"
-import { Separator } from "@/components/ui/separator"
-
-type TransactionTableRow = {
-  transaction_id: number
-  timestamp: string
-  description: string
-  amount_minor: number
-  currency: string
-  type: TransactionType
-  source: string
-  account_name: string
-  account_currency_code: string | null
-  category_name: string
-  category_icon_key: string | null
-  category_group_icon_key: string | null
-  account_id: number | null
-  category_id: number | null
-  raw_transaction: TransactionListItem
-}
 
 const TYPE_LABELS: Record<TransactionType, string> = {
   income: "Income",
@@ -65,10 +93,17 @@ const TYPE_LABELS: Record<TransactionType, string> = {
   savings: "Savings",
 }
 
-const TYPE_BADGE_CLASSES: Record<TransactionType, string> = {
-  income: "border-type-income/30 bg-type-income/10 text-type-income glass-border glass-highlight rounded-full",
-  expense: "border-type-expense/30 bg-type-expense/10 text-type-expense glass-border glass-highlight rounded-full",
-  savings: "border-type-savings/30 bg-type-savings/10 text-type-savings glass-border glass-highlight rounded-full",
+const TYPE_FILTER_OPTIONS: ReadonlyArray<SegmentedControlOption<TransactionTypeFilter>> = [
+  { value: "all", label: "All", ariaLabel: "All transactions" },
+  { value: "income", label: "Income", ariaLabel: "Income transactions" },
+  { value: "expense", label: "Expense", ariaLabel: "Expense transactions" },
+  { value: "savings", label: "Savings", ariaLabel: "Savings transactions" },
+]
+
+const TYPE_PILL_CLASSES: Record<TransactionType, string> = {
+  income: "v3-pill-income rounded-[7px]",
+  expense: "v3-pill-expense rounded-[7px]",
+  savings: "v3-pill-savings rounded-[7px]",
 }
 
 const TYPE_AMOUNT_TEXT_CLASSES: Record<TransactionType, string> = {
@@ -77,108 +112,12 @@ const TYPE_AMOUNT_TEXT_CLASSES: Record<TransactionType, string> = {
   savings: "text-type-savings",
 }
 
-const formatSourceLabel = (source: string) => source.charAt(0).toUpperCase() + source.slice(1)
-
-const getSavingsTransferBadgeLabel = (metadata: Record<string, unknown> | null | undefined) => {
-  if (!metadata || metadata.savings_mode !== "transfer") return null
-  if (metadata.transfer_leg === "mirror") return "Transfer in"
-  if (
-    metadata.transfer_destination === "external" ||
-    (metadata.transfer_leg === "primary" && metadata.destination_account_id == null)
-  ) {
-    return "External"
-  }
-  if (metadata.transfer_leg === "primary") return "Transfer"
-  return null
-}
-
-const getAmortizationBadgeLabel = (metadata: Record<string, unknown> | null | undefined) => {
-  const amortization = getAmortizationMeta(metadata)
-  if (!amortization) return null
-  return `${amortization.index + 1}/${amortization.count}`
-}
-
-const toIntegerOrNull = (value: string) => {
-  const normalized = value.trim()
-  if (!normalized) return null
-  if (!/^-?\d+$/.test(normalized)) return null
-  const parsed = Number(normalized)
-  return Number.isFinite(parsed) ? parsed : null
-}
-
-const getActiveFilterCount = (
-  filters: AdvancedFilterState,
-  isMonthFilterActive: boolean,
-) => {
-  let count = 0
-  if (filters.type !== "all") count += 1
-  if (filters.source !== "all") count += 1
-  if (filters.account_id) count += 1
-  if (filters.category_id) count += 1
-  if (!isMonthFilterActive) {
-    if (filters.date_from) count += 1
-    if (filters.date_to) count += 1
-  }
-  if (filters.amount_min) count += 1
-  if (filters.amount_max) count += 1
-  return count
-}
-
-const currencyFormatterCache = new Map<string, Intl.NumberFormat>()
-
-const getCurrencyFormatter = (currency: string) => {
-  const normalizedCurrency = currency?.trim().toUpperCase() || "USD"
-  const cached = currencyFormatterCache.get(normalizedCurrency)
-  if (cached) return cached
-
-  try {
-    const formatter = new Intl.NumberFormat("en-IN", {
-      style: "currency",
-      currency: normalizedCurrency,
-      maximumFractionDigits: 2,
-    })
-    currencyFormatterCache.set(normalizedCurrency, formatter)
-    return formatter
-  } catch {
-    const fallback = new Intl.NumberFormat("en-IN", {
-      style: "currency",
-      currency: "USD",
-      maximumFractionDigits: 2,
-    })
-    currencyFormatterCache.set(normalizedCurrency, fallback)
-    return fallback
-  }
-}
-
-const toMinorNumber = (value: number | string) => {
-  if (typeof value === "number") return value
-  const parsed = Number(value)
-  return Number.isFinite(parsed) ? parsed : 0
-}
-
-const toCurrency = (minor: number | string, currency: string) => {
-  const formatter = getCurrencyFormatter(currency)
-  return formatter.format(toMinorNumber(minor) / 100)
-}
-
-const toDateLabel = (timestamp: string) =>
-  new Date(timestamp).toLocaleDateString("en-IN", {
-    day: "2-digit",
-    month: "short",
-    year: "numeric",
-  })
-
-const toTimeLabel = (timestamp: string) =>
-  new Date(timestamp).toLocaleTimeString([], {
-    hour: "2-digit",
-    minute: "2-digit",
-  })
-
 const mapTransactionRow = (transaction: TransactionListItem): TransactionTableRow => {
   return {
     transaction_id: transaction.transaction_id,
     timestamp: transaction.timestamp,
     description: transaction.description?.trim() || "No description",
+    notes: transaction.notes ?? null,
     amount_minor: toMinorNumber(transaction.amount_minor),
     currency: transaction.currency,
     type: transaction.type,
@@ -194,146 +133,49 @@ const mapTransactionRow = (transaction: TransactionListItem): TransactionTableRo
   }
 }
 
-const TransactionCardsLoading = () => {
-  return (
-    <div className="space-y-3 md:hidden">
-      {Array.from({ length: 4 }).map((_, index) => (
-        <Card key={index}>
-          <CardContent className="space-y-3 p-4">
-            <div className="flex items-center justify-between gap-3">
-              <Skeleton className="h-5 w-24" />
-              <Skeleton className="h-5 w-16" />
-            </div>
-            <Skeleton className="h-5 w-3/4" />
-            <Skeleton className="h-4 w-2/3" />
-            <Skeleton className="h-4 w-1/2" />
-          </CardContent>
-        </Card>
-      ))}
-    </div>
-  )
-}
-
-type MobileTransactionCardsProps = {
-  rows: TransactionTableRow[]
-  selectedTransactionIds: Set<number>
-  onToggleSelectTransaction: (transactionId: number) => void
-  onEditTransaction: (transaction: TransactionListItem) => void
-  onCloneTransaction: (transaction: TransactionListItem) => void
-  onDeleteTransaction: (transactionId: number) => void
-}
-
-const MobileTransactionCards = ({
-  rows,
-  selectedTransactionIds,
-  onToggleSelectTransaction,
-  onEditTransaction,
-  onCloneTransaction,
-  onDeleteTransaction,
-}: MobileTransactionCardsProps) => {
-  if (rows.length === 0) {
-    return (
-      <div className="rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground md:hidden">
-        No transactions found for this filter.
-      </div>
-    )
-  }
-
-  return (
-    <div className="space-y-3 md:hidden">
-      {rows.map((row) => {
-        const Icon = resolveCategoryIcon(row.category_icon_key, row.category_group_icon_key)
-        const isSelected = selectedTransactionIds.has(row.transaction_id)
-        return (
-          <Card key={row.transaction_id}>
-            <CardContent className="space-y-3 p-4">
-              <div className="flex items-start justify-between gap-3">
-                <label className="inline-flex items-center gap-2 text-xs text-muted-foreground">
-                  <Checkbox
-                    checked={isSelected}
-                    onCheckedChange={(checked) => {
-                      if (checked === "indeterminate") return
-                      onToggleSelectTransaction(row.transaction_id)
-                    }}
-                    aria-label={`Select transaction ${row.transaction_id}`}
-                  />
-                  Select
-                </label>
-                <TransactionRowActions
-                  onEdit={() => onEditTransaction(row.raw_transaction)}
-                  onClone={() => onCloneTransaction(row.raw_transaction)}
-                  onDelete={() => onDeleteTransaction(row.transaction_id)}
-                />
-              </div>
-
-              <div className="flex items-start justify-between gap-3">
-                <div className="min-w-0">
-                  <p className="truncate text-sm text-muted-foreground">
-                    {toDateLabel(row.timestamp)} at {toTimeLabel(row.timestamp)}
-                  </p>
-                  <p className="truncate text-base text-wrap font-medium">{row.description}</p>
-                </div>
-                <p
-                  className={cn(
-                    "shrink-0 text-sm font-semibold tabular-nums",
-                    TYPE_AMOUNT_TEXT_CLASSES[row.type]
-                  )}
-                >
-                  {toCurrency(row.amount_minor, row.currency)}
-                </p>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2">
-                <Badge variant="outline" className={TYPE_BADGE_CLASSES[row.type]}>
-                  {TYPE_LABELS[row.type]}
-                </Badge>
-                {getSavingsTransferBadgeLabel(row.raw_transaction.metadata) ? (
-                  <Badge variant="secondary" className="rounded-full">
-                    {getSavingsTransferBadgeLabel(row.raw_transaction.metadata)}
-                  </Badge>
-                ) : null}
-                {getAmortizationBadgeLabel(row.raw_transaction.metadata) ? (
-                  <Badge variant="secondary" className="rounded-full">
-                    Spread {getAmortizationBadgeLabel(row.raw_transaction.metadata)}
-                  </Badge>
-                ) : null}
-                <Badge variant="ghost">{formatSourceLabel(row.source)}</Badge>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
-                <span className="inline-flex items-center gap-1.5">
-                  <Icon className="size-3.5" aria-hidden />
-                  {row.category_name}
-                </span>
-                <Separator orientation="vertical" className="h-3.5 w-px bg-border" />
-                <span>{row.account_name}</span>
-              </div>
-            </CardContent>
-          </Card>
-        )
-      })}
-    </div>
-  )
-}
-
 export const TransactionsPage = () => {
+  const queryClient = useQueryClient()
+  const isSidebarOpen = useUIStore((state) => state.isSidebarOpen)
+  const setMobileTransactionSelectionActive = useUIStore(
+    (state) => state.setMobileTransactionSelectionActive,
+  )
+
   const [transactionModalKey, setTransactionModalKey] = useState(0)
   const [transactionModalMode, setTransactionModalMode] = useState<TransactionModalMode>("create")
   const [transactionToEditOrClone, setTransactionToEditOrClone] = useState<TransactionListItem | null>(null)
   const [isTransactionModalOpen, setIsTransactionModalOpen] = useState(false)
-  const [selectedTransactionIds, setSelectedTransactionIds] = useState<Set<number>>(new Set())
+  const [selectionScope, setSelectionScope] = useState<TransactionSelectionScope>(EMPTY_SELECTION_SCOPE)
+  const [isSelectionMode, setIsSelectionMode] = useState(false)
+  const [selectedRowCache, setSelectedRowCache] = useState<Record<number, TransactionTableRow>>({})
+  const [selectedDetailId, setSelectedDetailId] = useState<number | null>(null)
+  const [isDetailSheetOpen, setIsDetailSheetOpen] = useState(false)
+
+  const [isBulkCategoryOpen, setIsBulkCategoryOpen] = useState(false)
+  const [bulkCategoryPreview, setBulkCategoryPreview] = useState<BulkPreviewData | null>(null)
+  const [isLoadingCategoryPreview, setIsLoadingCategoryPreview] = useState(false)
+  const [categoryPreviewError, setCategoryPreviewError] = useState("")
+  const [bulkCategoryId, setBulkCategoryId] = useState("")
+  const [bulkCategorySubmitError, setBulkCategorySubmitError] = useState("")
+  const [isUpdatingBulkCategory, setIsUpdatingBulkCategory] = useState(false)
+
   const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false)
-  const [deleteTransactionIds, setDeleteTransactionIds] = useState<number[]>([])
+  const [deleteTargetScope, setDeleteTargetScope] = useState<TransactionSelectionScope | null>(null)
+  const [deleteIsBulkToolbarTarget, setDeleteIsBulkToolbarTarget] = useState(false)
+  const [bulkDeletePreview, setBulkDeletePreview] = useState<BulkPreviewData | null>(null)
+  const [isLoadingDeletePreview, setIsLoadingDeletePreview] = useState(false)
+  const [deletePreviewError, setDeletePreviewError] = useState("")
+  const [deleteSubmitError, setDeleteSubmitError] = useState("")
   const [isDeletingTransactions, setIsDeletingTransactions] = useState(false)
+
+  const [isExportingCsv, setIsExportingCsv] = useState(false)
   const [sorting, setSorting] = useState<SortingState>([{ id: "timestamp", desc: true }])
   const [page, setPage] = useState(1)
   const [limit, setLimit] = useState(10)
   const [searchInput, setSearchInput] = useState("")
   const [searchQuery, setSearchQuery] = useState("")
   const [appliedFilters, setAppliedFilters] = useState<AdvancedFilterState>(DEFAULT_ADVANCED_FILTERS)
-  const [draftFilters, setDraftFilters] = useState<AdvancedFilterState>(DEFAULT_ADVANCED_FILTERS)
+  const [filterDrawerKey, setFilterDrawerKey] = useState(0)
   const [isFilterSheetOpen, setIsFilterSheetOpen] = useState(false)
-  const [filterValidationError, setFilterValidationError] = useState("")
   const [filterOptionsError, setFilterOptionsError] = useState("")
   const [isLoadingFilterOptions, setIsLoadingFilterOptions] = useState(true)
   const [accountOptions, setAccountOptions] = useState<AccountFilterOption[]>([])
@@ -343,9 +185,19 @@ export const TransactionsPage = () => {
   const [totalPages, setTotalPages] = useState(1)
   const [isLoading, setIsLoading] = useState(true)
   const [summary, setSummary] = useState<TransactionSummaryData | null>(null)
+  const [summaryError, setSummaryError] = useState("")
   const [errorMessage, setErrorMessage] = useState("")
   const [refreshKey, setRefreshKey] = useState(0)
-  const [selectedYyyyMm, setSelectedYyyyMm] = useState<number | null>(null)
+  const [period, setPeriod] = useState<TransactionPeriodFilter>(DEFAULT_PERIOD_FILTER)
+
+  useEffect(() => {
+    setMobileTransactionSelectionActive(
+      isSelectionMode || getEffectiveSelectedCount(selectionScope) > 0,
+    )
+    return () => {
+      setMobileTransactionSelectionActive(false)
+    }
+  }, [isSelectionMode, selectionScope, setMobileTransactionSelectionActive])
 
   const sortBy = useMemo<"timestamp" | "amount_minor">(() => {
     const activeSort = sorting[0]
@@ -359,41 +211,28 @@ export const TransactionsPage = () => {
     return activeSort.desc ? "desc" : "asc"
   }, [sorting])
 
+  const clearSelection = useCallback(() => {
+    setSelectionScope(EMPTY_SELECTION_SCOPE)
+    setIsSelectionMode(false)
+  }, [])
+
   const transactionsHeaderControls = useMemo(
     () => ({
       toolbar: (
-        <div className="flex items-center gap-2">
-          <MonthPickerField
-            id="transactions-month-picker"
-            className="w-full min-w-0 sm:w-[200px]"
-            value={selectedYyyyMm ? yyyyMmToInputValue(selectedYyyyMm) : ""}
-            placeholder="All time"
-            onChange={(next) => {
-              const parsed = inputValueToYyyyMm(next)
-              if (parsed === null) return
-              setSelectedYyyyMm(parsed)
-              setPage(1)
-            }}
-            aria-label="Filter transactions by month"
-          />
-          {selectedYyyyMm ? (
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              onClick={() => {
-                setSelectedYyyyMm(null)
-                setPage(1)
-              }}
-              aria-label="Clear month filter"
-            >
-              <X className="size-4" aria-hidden />
-            </Button>
-          ) : null}
-        </div>
+        <TransactionsPeriodControl
+          period={period}
+          onPeriodChange={(nextPeriod) => {
+            setPeriod(nextPeriod)
+            setPage(1)
+            setSelectionScope(EMPTY_SELECTION_SCOPE)
+            setIsSelectionMode(false)
+            setSelectedRowCache({})
+            setIsDetailSheetOpen(false)
+          }}
+        />
       ),
     }),
-    [selectedYyyyMm],
+    [period],
   )
 
   usePageHeaderControls(transactionsHeaderControls)
@@ -464,16 +303,18 @@ export const TransactionsPage = () => {
       const params = buildTransactionQueryParams({
         appliedFilters,
         searchQuery,
-        selectedYyyyMm,
+        period,
       })
 
       try {
         const response = await api.get<ApiSuccess<TransactionSummaryData>>("/transactions/summary", { params })
         if (!isCurrent) return
         setSummary(response.data)
-      } catch {
+        setSummaryError("")
+      } catch (error) {
         if (!isCurrent) return
         setSummary(null)
+        setSummaryError(getInlineErrorMessage(error, "Could not load financial summary"))
       }
     }
 
@@ -482,7 +323,7 @@ export const TransactionsPage = () => {
     return () => {
       isCurrent = false
     }
-  }, [appliedFilters, refreshKey, searchQuery, selectedYyyyMm])
+  }, [appliedFilters, period, refreshKey, searchQuery])
 
   useEffect(() => {
     let isCurrent = true
@@ -493,7 +334,7 @@ export const TransactionsPage = () => {
       const params = buildTransactionQueryParams({
         appliedFilters,
         searchQuery,
-        selectedYyyyMm,
+        period,
         pagination: {
           page,
           limit,
@@ -509,15 +350,21 @@ export const TransactionsPage = () => {
         const payload = response.data
         const nextRows = payload.items.map(mapTransactionRow)
         setRows(nextRows)
-        setSelectedTransactionIds((previous) => {
-          const visibleIds = new Set(nextRows.map((row) => row.transaction_id))
-          return new Set([...previous].filter((id) => visibleIds.has(id)))
+        setSelectedRowCache((previous) => {
+          const next = { ...previous }
+          nextRows.forEach((row) => {
+            next[row.transaction_id] = row
+          })
+          return next
         })
         setTotal(payload.total)
-        setTotalPages(Math.max(payload.totalPages, 1))
+        const computedTotalPages = Math.max(payload.totalPages, 1)
+        setTotalPages(computedTotalPages)
         setErrorMessage("")
 
-        if (payload.page !== page) {
+        if (payload.total > 0 && page > computedTotalPages) {
+          setPage(computedTotalPages)
+        } else if (payload.page !== page && payload.total > 0) {
           setPage(payload.page)
         }
       } catch (error) {
@@ -539,29 +386,41 @@ export const TransactionsPage = () => {
     return () => {
       isCurrent = false
     }
-  }, [appliedFilters, limit, page, refreshKey, searchQuery, selectedYyyyMm, sortBy, sortOrder])
+  }, [appliedFilters, limit, page, period, refreshKey, searchQuery, sortBy, sortOrder])
+
+  const resetPaginationAndSelection = () => {
+    setPage(1)
+    setSelectionScope(EMPTY_SELECTION_SCOPE)
+    setIsSelectionMode(false)
+    setSelectedRowCache({})
+    setIsDetailSheetOpen(false)
+  }
 
   const handleTypeFilterChange = (value: string) => {
     const nextType = (value || "all") as TransactionTypeFilter
     setAppliedFilters((previous) => ({ ...previous, type: nextType }))
-    setDraftFilters((previous) => ({ ...previous, type: nextType }))
-    setPage(1)
+    resetPaginationAndSelection()
   }
 
   const handleSearchChange = (event: ChangeEvent<HTMLInputElement>) => {
-    setSearchInput(event.target.value)
+    const nextValue = event.target.value
+    setSearchInput(nextValue)
+    if (nextValue === "" && searchQuery !== "") {
+      setSearchQuery("")
+      resetPaginationAndSelection()
+    }
   }
 
   const handleSearchKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key !== "Enter") return
     event.preventDefault()
     setSearchQuery(searchInput.trim())
-    setPage(1)
+    resetPaginationAndSelection()
   }
 
   const handleSortingChange: OnChangeFn<SortingState> = (updater) => {
     setSorting((previous) => functionalUpdate(updater, previous))
-    setPage(1)
+    resetPaginationAndSelection()
   }
 
   const handleRetry = () => {
@@ -569,171 +428,471 @@ export const TransactionsPage = () => {
   }
 
   const handleFilterSheetOpen = () => {
-    setDraftFilters(appliedFilters)
-    setFilterValidationError("")
+    setFilterDrawerKey((value) => value + 1)
     setIsFilterSheetOpen(true)
   }
 
-  const handleFilterSheetOpenChange = (isOpen: boolean) => {
-    setIsFilterSheetOpen(isOpen)
-    if (!isOpen) {
-      setFilterValidationError("")
-      setDraftFilters(appliedFilters)
-    }
+  const handleApplyFilters = (nextFilters: AdvancedFilterState) => {
+    setAppliedFilters(nextFilters)
+    resetPaginationAndSelection()
   }
 
-  const handleDraftFilterChange = (key: keyof AdvancedFilterState, value: string) => {
-    setDraftFilters((previous) => ({ ...previous, [key]: value } as AdvancedFilterState))
-    setFilterValidationError("")
+  const handleRemoveFilterChip = (chipKey: ActiveFilterChipKey) => {
+    switch (chipKey) {
+      case "period":
+        setPeriod(DEFAULT_PERIOD_FILTER)
+        break
+      case "type":
+        setAppliedFilters((previous) => ({ ...previous, type: "all" }))
+        break
+      case "account_id": {
+        const nextScope = resolveAmountCurrencyScope(
+          accountOptions,
+          "",
+          isLoadingFilterOptions,
+          summary?.totals?.currency_code,
+        )
+        setAppliedFilters((previous) => ({
+          ...previous,
+          account_id: "",
+          ...(nextScope.status !== "single" ? { amount_min: "", amount_max: "" } : {}),
+        }))
+        break
+      }
+      case "category_id":
+        setAppliedFilters((previous) => ({ ...previous, category_id: "" }))
+        break
+      case "source":
+        setAppliedFilters((previous) => ({ ...previous, source: "all" }))
+        break
+      case "amount_min":
+        setAppliedFilters((previous) => ({ ...previous, amount_min: "" }))
+        break
+      case "amount_max":
+        setAppliedFilters((previous) => ({ ...previous, amount_max: "" }))
+        break
+      case "search":
+        setSearchInput("")
+        setSearchQuery("")
+        break
+    }
+    resetPaginationAndSelection()
   }
 
-  const handleApplyFilters = () => {
-    const amountMin = draftFilters.amount_min ? toIntegerOrNull(draftFilters.amount_min) : null
-    const amountMax = draftFilters.amount_max ? toIntegerOrNull(draftFilters.amount_max) : null
-
-    if (draftFilters.amount_min && amountMin === null) {
-      setFilterValidationError("Amount min must be a valid integer in minor units")
-      return
-    }
-
-    if (draftFilters.amount_max && amountMax === null) {
-      setFilterValidationError("Amount max must be a valid integer in minor units")
-      return
-    }
-
-    if (amountMin !== null && amountMax !== null && amountMin > amountMax) {
-      setFilterValidationError("Amount min must be less than or equal to amount max")
-      return
-    }
-
-    if (draftFilters.date_from && draftFilters.date_to && draftFilters.date_from > draftFilters.date_to) {
-      setFilterValidationError("Date from must be earlier than or equal to date to")
-      return
-    }
-
-    setAppliedFilters(draftFilters)
-    setPage(1)
-    setIsFilterSheetOpen(false)
-  }
-
-  const handleClearAllFilters = () => {
-    setDraftFilters(DEFAULT_ADVANCED_FILTERS)
+  const handleResetAllFilters = () => {
+    setPeriod(DEFAULT_PERIOD_FILTER)
     setAppliedFilters(DEFAULT_ADVANCED_FILTERS)
-    setFilterValidationError("")
-    setPage(1)
-    setIsFilterSheetOpen(false)
+    setSearchInput("")
+    setSearchQuery("")
+    resetPaginationAndSelection()
   }
 
-  const openTransactionModal = (
-    mode: TransactionModalMode,
-    transaction: TransactionListItem | null = null,
-  ) => {
-    setTransactionModalMode(mode)
-    setTransactionToEditOrClone(transaction)
-    setTransactionModalKey((value) => value + 1)
-    setIsTransactionModalOpen(true)
-  }
-
-  const handleToggleSelectTransaction = (transactionId: number) => {
-    setSelectedTransactionIds((previous) => {
-      const next = new Set(previous)
-      if (next.has(transactionId)) {
-        next.delete(transactionId)
-      } else {
-        next.add(transactionId)
+  const openTransactionModal = useCallback(
+    (mode: TransactionModalMode, transaction: TransactionListItem | null = null) => {
+      if (mode === "edit" && transaction && getTransactionEditConstraints(transaction).isMirrorLeg) {
+        return
       }
-      return next
-    })
+      setTransactionModalMode(mode)
+      setTransactionToEditOrClone(transaction)
+      setTransactionModalKey((value) => value + 1)
+      setIsTransactionModalOpen(true)
+    },
+    [],
+  )
+
+  const visibleIds = useMemo(() => rows.map((row) => row.transaction_id), [rows])
+  const selectedCount = useMemo(() => getEffectiveSelectedCount(selectionScope), [selectionScope])
+  const pageCheckState = useMemo(
+    () => getVisiblePageCheckState(selectionScope, visibleIds),
+    [selectionScope, visibleIds],
+  )
+
+  const activeFilterPayload = useMemo(
+    () =>
+      toBulkFilterPayload(
+        buildTransactionQueryParams({
+          appliedFilters,
+          searchQuery,
+          period,
+        }),
+      ),
+    [appliedFilters, period, searchQuery],
+  )
+
+  const handleToggleSelectionMode = () => {
+    if (isSelectionMode) {
+      clearSelection()
+      return
+    }
+    setIsDetailSheetOpen(false)
+    setIsSelectionMode(true)
   }
 
-  const allVisibleSelected = rows.length > 0 && rows.every((row) => selectedTransactionIds.has(row.transaction_id))
+  const handleToggleSelectTransaction = useCallback((transactionId: number) => {
+    setSelectionScope((previous) => toggleTransactionInScope(previous, transactionId))
+  }, [])
 
-  const handleToggleSelectAllVisible = () => {
-    setSelectedTransactionIds((previous) => {
-      const next = new Set(previous)
-      if (allVisibleSelected) {
-        rows.forEach((row) => next.delete(row.transaction_id))
-      } else {
-        rows.forEach((row) => next.add(row.transaction_id))
+  const handleToggleSelectAllVisible = useCallback(() => {
+    setSelectionScope((previous) => togglePageInScope(previous, visibleIds))
+  }, [visibleIds])
+
+  const handleSelectAllMatching = () => {
+    if (total <= 0) return
+    setSelectionScope(activateAllMatchingScope(total))
+  }
+
+  const runBulkPreview = useCallback(
+    async (targetScope: TransactionSelectionScope): Promise<BulkPreviewData> => {
+      const apiScope = buildBulkApiScope(targetScope, activeFilterPayload, false)
+      const response = await api.post<ApiSuccess<BulkPreviewData>>("/transactions/bulk/preview", {
+        scope: apiScope,
+      })
+      return response.data
+    },
+    [activeFilterPayload],
+  )
+
+  const loadCategoryPreview = async (targetScope: TransactionSelectionScope) => {
+    setIsLoadingCategoryPreview(true)
+    setCategoryPreviewError("")
+    try {
+      const preview = await runBulkPreview(targetScope)
+      setBulkCategoryPreview(preview)
+      if (preview.can_bulk_recategorize && preview.common_category_id != null) {
+        const effectiveType = preview.distinct_types[0]
+        const matchingOption = categoryOptions.find(
+          (cat) =>
+            cat.category_id === preview.common_category_id &&
+            (cat.is_active ?? true) &&
+            cat.type === effectiveType,
+        )
+        if (matchingOption) {
+          setBulkCategoryId(String(matchingOption.category_id))
+        }
       }
-      return next
-    })
+    } catch (error) {
+      setCategoryPreviewError(getInlineErrorMessage(error, "Could not inspect selected transactions"))
+    } finally {
+      setIsLoadingCategoryPreview(false)
+    }
   }
 
-  const openDeleteDialog = (transactionIds: number[]) => {
-    if (transactionIds.length === 0) return
-    setDeleteTransactionIds(transactionIds)
+  const handleOpenBulkCategoryDialog = () => {
+    if (selectedCount === 0) return
+    setBulkCategorySubmitError("")
+    setCategoryPreviewError("")
+    setBulkCategoryId("")
+
+    if (selectionScope.kind === "ids") {
+      const cachedRows = selectionScope.ids
+        .map((id) => selectedRowCache[id] ?? rows.find((row) => row.transaction_id === id))
+        .filter((row): row is TransactionTableRow => Boolean(row))
+
+      if (cachedRows.length === selectionScope.ids.length) {
+        const localSummary = summarizeCachedRowsForBulk(cachedRows)
+        if (localSummary && !localSummary.can_bulk_recategorize) {
+          setBulkCategoryPreview(localSummary)
+          setIsLoadingCategoryPreview(false)
+          setIsBulkCategoryOpen(true)
+          return
+        }
+      }
+    }
+
+    setBulkCategoryPreview(null)
+    setIsBulkCategoryOpen(true)
+    void loadCategoryPreview(selectionScope)
+  }
+
+  const handleConfirmBulkCategory = async () => {
+    if (!bulkCategoryId || selectedCount === 0) return
+    setIsUpdatingBulkCategory(true)
+    setBulkCategorySubmitError("")
+
+    try {
+      const apiScope = buildBulkApiScope(selectionScope, activeFilterPayload, true)
+      const response = await api.patch<ApiSuccess<BulkCategoryUpdateData>>(
+        "/transactions/bulk/category",
+        {
+          scope: apiScope,
+          category_id: Number(bulkCategoryId),
+        },
+      )
+      setIsBulkCategoryOpen(false)
+      clearSelection()
+      setSelectedRowCache({})
+      setRefreshKey((value) => value + 1)
+      void queryClient.invalidateQueries()
+      const updatedCount = response.data.updated_count
+      toast.success(
+        `Updated category on ${updatedCount} transaction${updatedCount === 1 ? "" : "s"}`,
+      )
+    } catch (error) {
+      setBulkCategorySubmitError(
+        getInlineErrorMessage(error, "Could not update categories for selected transactions"),
+      )
+    } finally {
+      setIsUpdatingBulkCategory(false)
+    }
+  }
+
+  const loadDeletePreview = useCallback(
+    async (targetScope: TransactionSelectionScope) => {
+      setIsLoadingDeletePreview(true)
+      setDeletePreviewError("")
+      try {
+        const preview = await runBulkPreview(targetScope)
+        setBulkDeletePreview(preview)
+      } catch (error) {
+        setDeletePreviewError(getInlineErrorMessage(error, "Could not verify selected transactions"))
+      } finally {
+        setIsLoadingDeletePreview(false)
+      }
+    },
+    [runBulkPreview],
+  )
+
+  const openSingleDeleteDialog = useCallback(
+    (transactionId: number) => {
+      const scope: TransactionSelectionScope = { kind: "ids", ids: [transactionId] }
+      setDeleteTargetScope(scope)
+      setDeleteIsBulkToolbarTarget(false)
+      setDeleteSubmitError("")
+      setDeletePreviewError("")
+      setBulkDeletePreview(null)
+      setIsDeleteDialogOpen(true)
+      void loadDeletePreview(scope)
+    },
+    [loadDeletePreview],
+  )
+
+  const handleOpenBulkDeleteDialog = () => {
+    if (selectedCount === 0) return
+    setDeleteTargetScope(selectionScope)
+    setDeleteIsBulkToolbarTarget(true)
+    setDeleteSubmitError("")
+    setDeletePreviewError("")
+    setBulkDeletePreview(null)
     setIsDeleteDialogOpen(true)
+    void loadDeletePreview(selectionScope)
   }
 
-  const handleDeleteTransactions = async () => {
-    if (deleteTransactionIds.length === 0) return
+  const handleConfirmBulkDelete = async () => {
+    if (!deleteTargetScope) return
     setIsDeletingTransactions(true)
+    setDeleteSubmitError("")
+
+    try {
+      const apiScope = buildBulkApiScope(deleteTargetScope, activeFilterPayload, true)
+      const response = await api.post<ApiSuccess<BulkDeleteData>>("/transactions/bulk/delete", {
+        scope: apiScope,
+      })
+
+      if (deleteIsBulkToolbarTarget) {
+        clearSelection()
+      } else if (deleteTargetScope.kind === "ids") {
+        setSelectionScope((previous) =>
+          removeIdsFromSelectionScope(previous, deleteTargetScope.ids),
+        )
+      }
+
+      if (
+        selectedDetailId != null &&
+        (deleteTargetScope.kind === "all_matching" ||
+          deleteTargetScope.ids.includes(selectedDetailId))
+      ) {
+        setIsDetailSheetOpen(false)
+        setSelectedDetailId(null)
+      }
+
+      setSelectedRowCache({})
+      setIsDeleteDialogOpen(false)
+      setDeleteTargetScope(null)
+      setRefreshKey((value) => value + 1)
+      void queryClient.invalidateQueries()
+
+      const deletedCount = response.data.deleted_count
+      toast.success(
+        `Deleted ${deletedCount} transaction${deletedCount === 1 ? "" : "s"}`,
+      )
+    } catch (error) {
+      setDeleteSubmitError(
+        getInlineErrorMessage(error, "Could not delete selected transactions"),
+      )
+    } finally {
+      setIsDeletingTransactions(false)
+    }
+  }
+
+  const handleExportCsv = async () => {
+    if (selectedCount === 0 || isExportingCsv) return
+    setIsExportingCsv(true)
     setErrorMessage("")
 
     try {
-      const results = await Promise.allSettled(
-        deleteTransactionIds.map((transactionId) => api.delete(`/transactions/${transactionId}`)),
+      const apiScope = buildBulkApiScope(selectionScope, activeFilterPayload, false)
+      const csvText = await api.post<string>(
+        "/transactions/export",
+        {
+          scope: apiScope,
+          sort_by: sortBy,
+          sort_order: sortOrder,
+        },
+        { responseType: "text" },
       )
-      const failures = results.filter((result) => result.status === "rejected")
-      if (failures.length > 0) {
-        setErrorMessage(`Could not delete ${failures.length} transaction(s). Please retry.`)
+      const dateStamp = new Date().toISOString().slice(0, 10)
+      triggerCsvBlobDownload(csvText, `pocketpal-transactions-${dateStamp}.csv`)
+      toast.success(
+        `Exported ${selectedCount} transaction${selectedCount === 1 ? "" : "s"} to CSV`,
+      )
+    } catch (error) {
+      let message = getInlineErrorMessage(error, "Could not export selected transactions")
+      if (error && typeof error === "object" && "data" in error && typeof error.data === "string") {
+        try {
+          const parsed = JSON.parse(error.data) as { message?: string }
+          if (parsed?.message) message = parsed.message
+        } catch {
+          // Keep normalized message
+        }
       }
-
-      setSelectedTransactionIds((previous) => {
-        const next = new Set(previous)
-        deleteTransactionIds.forEach((transactionId) => next.delete(transactionId))
-        return next
-      })
-
-      setRefreshKey((value) => value + 1)
-    } catch {
-      setErrorMessage("Could not delete transactions")
+      setErrorMessage(message)
+      toast.error(message)
     } finally {
-      setIsDeletingTransactions(false)
-      setIsDeleteDialogOpen(false)
-      setDeleteTransactionIds([])
+      setIsExportingCsv(false)
     }
   }
 
+  useEffect(() => {
+    if (selectedCount === 0 && !isSelectionMode) return
+    const handleKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== "Escape") return
+      if (
+        isBulkCategoryOpen ||
+        isDeleteDialogOpen ||
+        isTransactionModalOpen ||
+        isFilterSheetOpen ||
+        isDetailSheetOpen
+      ) {
+        return
+      }
+      clearSelection()
+    }
+    window.addEventListener("keydown", handleKeyDown)
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown)
+    }
+  }, [
+    clearSelection,
+    isBulkCategoryOpen,
+    isDeleteDialogOpen,
+    isDetailSheetOpen,
+    isFilterSheetOpen,
+    isSelectionMode,
+    isTransactionModalOpen,
+    selectedCount,
+  ])
+
+  const activeInspectorRow = useMemo(
+    () => rows.find((row) => row.transaction_id === selectedDetailId) ?? rows[0] ?? null,
+    [rows, selectedDetailId],
+  )
+
+  const handleSelectFeedRow = (row: TransactionTableRow) => {
+    setSelectedDetailId(row.transaction_id)
+    if (typeof window !== "undefined" && window.matchMedia("(max-width: 767px)").matches) {
+      setIsDetailSheetOpen(true)
+    }
+  }
+
+  const handleSelectTableRow = useCallback((row: TransactionTableRow) => {
+    setSelectedDetailId(row.transaction_id)
+    setIsDetailSheetOpen(true)
+  }, [])
+
+  const getTableRowAriaLabel = useCallback(
+    (row: TransactionTableRow) => `Inspect ${row.description} transaction`,
+    [],
+  )
+
+  const getTableRowClassName = useCallback(
+    (row: TransactionTableRow) => {
+      const isChecked = isRowSelectedInScope(selectionScope, row.transaction_id)
+      const isInspected = isDetailSheetOpen && activeInspectorRow?.transaction_id === row.transaction_id
+      if (isChecked && isInspected) {
+        return "bg-chip ring-1 ring-inset ring-v3-accent/55"
+      }
+      if (isChecked) return "bg-chip"
+      if (isInspected) return "bg-chip/55 ring-1 ring-inset ring-v3-accent/45"
+      return undefined
+    },
+    [activeInspectorRow?.transaction_id, isDetailSheetOpen, selectionScope],
+  )
+
   const isInitialLoading = isLoading && rows.length === 0
   const activeFilterCount = useMemo(
-    () => getActiveFilterCount(appliedFilters, selectedYyyyMm !== null),
-    [appliedFilters, selectedYyyyMm],
+    () => getAdvancedFilterCount(appliedFilters),
+    [appliedFilters],
   )
-  const summaryCurrency = summary?.totals.currency_code ?? null
-  const hasMixedSummaryCurrency = !summaryCurrency && (summary?.currency_breakdown.length ?? 0) > 1
-  const incomeValue = summaryCurrency ? toCurrency(summary?.totals.income_minor ?? 0, summaryCurrency) : "—"
-  const expenseValue = summaryCurrency ? toCurrency(summary?.totals.expense_minor ?? 0, summaryCurrency) : "—"
-  const netValue = summaryCurrency ? toCurrency(summary?.totals.net_cash_flow_minor ?? 0, summaryCurrency) : "—"
-  const metricsFooter = hasMixedSummaryCurrency
-    ? "Mixed currencies (open filters to narrow)"
-    : summaryCurrency
-      ? `From active filters in ${summaryCurrency}`
-      : "From active filters"
+  const amountCurrencyScope = useMemo(
+    () =>
+      resolveAmountCurrencyScope(
+        accountOptions,
+        appliedFilters.account_id,
+        isLoadingFilterOptions,
+        summary?.totals?.currency_code,
+      ),
+    [accountOptions, appliedFilters.account_id, isLoadingFilterOptions, summary?.totals?.currency_code],
+  )
+  const amountCurrencyCode =
+    amountCurrencyScope.status === "single" ? amountCurrencyScope.currencyCode : null
+  const activeFilterChips = useMemo(
+    () =>
+      buildActiveFilterChips({
+        period,
+        appliedFilters,
+        searchQuery,
+        accountOptions,
+        categoryOptions,
+        amountCurrencyCode,
+      }),
+    [period, appliedFilters, searchQuery, accountOptions, categoryOptions, amountCurrencyCode],
+  )
+  const deleteRequestedCount = useMemo(() => {
+    if (!deleteTargetScope) return 0
+    return getEffectiveSelectedCount(deleteTargetScope)
+  }, [deleteTargetScope])
 
-  const transactionColumns: ColumnDef<TransactionTableRow>[] = [
+  const deleteHasLinkedHint = useMemo(() => {
+    if (!deleteTargetScope || deleteTargetScope.kind !== "ids") return false
+    return deleteTargetScope.ids.some((id) => {
+      const match = selectedRowCache[id] ?? rows.find((row) => row.transaction_id === id)
+      return hasLinkedDeletionEffects(match?.raw_transaction)
+    })
+  }, [deleteTargetScope, rows, selectedRowCache])
+
+  const transactionColumns = useMemo<ColumnDef<TransactionTableRow>[]>(
+    () => [
       {
         id: "select",
         header: () => (
           <Checkbox
-            checked={allVisibleSelected}
-            onCheckedChange={(checked) => {
-              if (checked === "indeterminate") return
-              handleToggleSelectAllVisible()
-            }}
-            aria-label="Select all visible transactions"
+            checked={
+              pageCheckState === "all"
+                ? true
+                : pageCheckState === "some"
+                  ? "indeterminate"
+                  : false
+            }
+            onCheckedChange={() => handleToggleSelectAllVisible()}
+            aria-label="Select all transactions on this page"
           />
         ),
         enableSorting: false,
         cell: ({ row }) => (
           <Checkbox
-            checked={selectedTransactionIds.has(row.original.transaction_id)}
-            onCheckedChange={(checked) => {
-              if (checked === "indeterminate") return
-              handleToggleSelectTransaction(row.original.transaction_id)
-            }}
-            aria-label={`Select transaction ${row.original.transaction_id}`}
+            checked={isRowSelectedInScope(selectionScope, row.original.transaction_id)}
+            onCheckedChange={() => handleToggleSelectTransaction(row.original.transaction_id)}
+            aria-label={`Select transaction ${row.original.description}`}
           />
         ),
       },
@@ -741,21 +900,36 @@ export const TransactionsPage = () => {
         accessorKey: "timestamp",
         header: "Date",
         enableSorting: true,
-        cell: ({ row }) => (
-          <div className="text-sm">
-            <div>{toDateLabel(row.original.timestamp)}</div>
-            <div className="text-xs text-muted-foreground">{toTimeLabel(row.original.timestamp)}</div>
-          </div>
-        ),
+        cell: ({ row }) => {
+          const timeLabel = formatTimeLabel(row.original.timestamp)
+          return (
+            <div className="whitespace-nowrap">
+              <div className="text-xs font-semibold text-foreground">
+                {formatShortDateLabel(row.original.timestamp)}
+              </div>
+              {timeLabel ? (
+                <div className="mt-0.5 text-[10px] text-muted-foreground">{timeLabel}</div>
+              ) : null}
+            </div>
+          )
+        },
       },
       {
         accessorKey: "description",
         header: "Description",
         enableSorting: false,
         cell: ({ row }) => (
-          <div className="min-w-[220px]">
-            <p className="font-medium text-wrap text-ellipsis">{row.original.description}</p>
-            <p className="text-xs text-muted-foreground">{row.original.account_name}</p>
+          <div className="min-w-[180px] max-w-[320px]">
+            <div className="flex min-w-0 items-center gap-1.5">
+              <p className="truncate text-xs font-semibold text-foreground">{row.original.description}</p>
+              {hasNonEmptyNotes(row.original.notes) ? (
+                <StickyNote
+                  className="size-3.5 shrink-0 text-muted-foreground"
+                  aria-label="Has purchase notes"
+                />
+              ) : null}
+            </div>
+            <p className="mt-0.5 truncate text-[10px] text-muted-foreground">{row.original.account_name}</p>
           </div>
         ),
       },
@@ -763,15 +937,20 @@ export const TransactionsPage = () => {
         accessorKey: "category_name",
         header: "Category",
         enableSorting: false,
-        cell: ({ row }) => {
-          const Icon = resolveCategoryIcon(row.original.category_icon_key, row.original.category_group_icon_key)
-          return (
-            <div className="inline-flex items-center gap-2">
-              <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-              <span className="text-wrap text-ellipsis">{row.original.category_name}</span>
-            </div>
-          )
-        },
+        cell: ({ row }) => (
+          <div className="flex min-w-[130px] items-center gap-2.5">
+            <span className="grid size-[29px] shrink-0 place-items-center rounded-[9px] bg-chip text-soft">
+              {createElement(
+                resolveCategoryIcon(
+                  row.original.category_icon_key,
+                  row.original.category_group_icon_key,
+                ),
+                { className: "size-3.5", "aria-hidden": true },
+              )}
+            </span>
+            <span className="truncate text-xs text-foreground">{row.original.category_name}</span>
+          </div>
+        ),
       },
       {
         accessorKey: "type",
@@ -781,23 +960,26 @@ export const TransactionsPage = () => {
           const transferBadge = getSavingsTransferBadgeLabel(row.original.raw_transaction.metadata)
           const amortizationBadge = getAmortizationBadgeLabel(row.original.raw_transaction.metadata)
           return (
-            <div className="flex min-w-[6.25rem] flex-wrap items-center gap-2">
-              <Badge variant="outline" className={TYPE_BADGE_CLASSES[row.original.type]}>
+            <div className="flex min-w-[130px] flex-wrap items-center gap-1.5">
+              <Badge
+                variant="outline"
+                className={cn("h-6 px-2 py-0.5 text-[10px] font-semibold", TYPE_PILL_CLASSES[row.original.type])}
+              >
                 {TYPE_LABELS[row.original.type]}
               </Badge>
               {transferBadge ? (
-                <Badge variant="secondary" className="rounded-full">
+                <Badge variant="secondary" className="h-5 rounded-full px-1.5 text-[10px]">
                   {transferBadge}
                 </Badge>
               ) : null}
               {amortizationBadge ? (
-                <Badge variant="secondary" className="rounded-full">
+                <Badge variant="secondary" className="h-5 rounded-full px-1.5 text-[10px]">
                   Spread {amortizationBadge}
                 </Badge>
               ) : null}
-              <Badge variant="ghost" className="text-wrap text-ellipsis">
+              <span className="text-[10px] text-muted-foreground">
                 {formatSourceLabel(row.original.source)}
-              </Badge>
+              </span>
             </div>
           )
         },
@@ -808,8 +990,17 @@ export const TransactionsPage = () => {
         enableSorting: true,
         meta: { align: "right" },
         cell: ({ row }) => (
-          <span className={cn("tabular-nums", TYPE_AMOUNT_TEXT_CLASSES[row.original.type])}>
-            {toCurrency(row.original.amount_minor, row.original.currency)}
+          <span
+            className={cn(
+              "whitespace-nowrap text-xs font-bold tabular-nums",
+              TYPE_AMOUNT_TEXT_CLASSES[row.original.type],
+            )}
+          >
+            {formatSignedMinorCurrency(
+              row.original.amount_minor,
+              row.original.currency,
+              row.original.type,
+            )}
           </span>
         ),
       },
@@ -817,190 +1008,186 @@ export const TransactionsPage = () => {
         id: "actions",
         header: "",
         enableSorting: false,
-        cell: ({ row }) => (
-          <TransactionRowActions
-            onEdit={() => openTransactionModal("edit", row.original.raw_transaction)}
-            onClone={() => openTransactionModal("clone", row.original.raw_transaction)}
-            onDelete={() => openDeleteDialog([row.original.transaction_id])}
-          />
-        ),
+        cell: ({ row }) => {
+          const constraints = getTransactionEditConstraints(row.original.raw_transaction)
+          return (
+            <TransactionRowActions
+              isEditDisabled={constraints.isMirrorLeg}
+              onEdit={() => openTransactionModal("edit", row.original.raw_transaction)}
+              onClone={() => openTransactionModal("clone", row.original.raw_transaction)}
+              onDelete={() => openSingleDeleteDialog(row.original.transaction_id)}
+            />
+          )
+        },
       },
-    ]
+    ],
+    [
+      handleToggleSelectAllVisible,
+      handleToggleSelectTransaction,
+      openSingleDeleteDialog,
+      openTransactionModal,
+      pageCheckState,
+      selectionScope,
+    ],
+  )
 
   return (
     <>
-      <GridItem span={12} mdSpan={6} lgSpan={3} fill>
-        <MetricStatCard
-          title="This period income"
-          value={incomeValue}
-          footer={metricsFooter}
-          tone="income"
-          icon={<BanknoteArrowUp aria-hidden />}
-        />
-      </GridItem>
-
-      <GridItem span={12} mdSpan={6} lgSpan={3} fill>
-        <MetricStatCard
-          title="This period expenses"
-          value={expenseValue}
-          footer={metricsFooter}
-          tone="expense"
-          icon={<BanknoteArrowDown aria-hidden />}
-        />
-      </GridItem>
-
-      <GridItem span={12} mdSpan={6} lgSpan={3} fill>
-        <MetricStatCard
-          title="Net cash flow"
-          value={netValue}
-          footer="Income minus expenses (active filters)"
-          tone="savings"
-          icon={<ArrowLeftRight aria-hidden />}
-        />
-      </GridItem>
-
-      <GridItem span={12} mdSpan={6} lgSpan={3} fill>
-        <MetricStatCard
-          title="Transactions"
-          value={String(summary?.totals.transaction_count ?? total)}
-          footer="In selected range"
-          icon={<Hash aria-hidden />}
+      <GridItem span={12} fill>
+        {summaryError ? (
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-[14px] border border-destructive/30 bg-destructive/10 px-3.5 py-2.5 text-xs text-destructive">
+            <span>{summaryError}</span>
+            <Button type="button" variant="outline" size="sm" onClick={handleRetry}>
+              Retry
+            </Button>
+          </div>
+        ) : null}
+        <TransactionsSummaryGrid
+          summary={summary}
+          totalCount={total}
+          rows={rows}
+          isLoading={isInitialLoading}
         />
       </GridItem>
 
       <GridItem span={12} fill>
-        <Card>
-          <CardContent className="space-y-4">
+        <div className="grid grid-cols-1 items-start gap-[15px] md:grid-cols-[minmax(0,1.34fr)_minmax(238px,0.78fr)] md:gap-[13px] xl:grid-cols-1">
+          <section
+            aria-label="Transaction history"
+            className="v3-panel-md min-w-0 md:px-4 md:pb-[15px] md:pt-[17px] xl:px-[21px] xl:pb-[15px] xl:pt-5"
+          >
+            <div className="mb-[15px] flex items-center justify-between gap-3 md:mb-[17px]">
+              <div className="min-w-0">
+                <h2 className="text-[19px] font-bold tracking-[-0.035em] text-foreground md:text-[17px]">
+                  Recent activity
+                </h2>
+                <p className="mt-1 text-[11px] text-muted-foreground">
+                  Your money, all in one place
+                </p>
+              </div>
+              <div className="flex shrink-0 items-center gap-3">
+                <span className="whitespace-nowrap text-[11px] text-muted-foreground tabular-nums">
+                  {total} {total === 1 ? "transaction" : "transactions"}
+                </span>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={handleToggleSelectionMode}
+                  aria-pressed={isSelectionMode}
+                  className="h-auto rounded-[10px] border-stroke-strong bg-chip px-3 py-1.5 text-[11px] font-bold text-v3-accent hover:bg-chip/80 hover:text-v3-accent xl:hidden"
+                >
+                  {isSelectionMode ? "Cancel" : "Select"}
+                </Button>
+              </div>
+            </div>
+
             <DataTableToolbar
+              stackUntilXl
+              className="mb-3.5"
               leftSlot={
-                <ToggleGroup
-                  className="gap-2 rounded-lg"
-                  type="single"
+                <SegmentedControl
                   value={appliedFilters.type}
                   onValueChange={handleTypeFilterChange}
-                >
-                  <ToggleGroupItem
-                    value="all"
-                    aria-label="All transactions"
-                    className={cn(
-                      "!rounded-sm gap-2",
-                      appliedFilters.type === "all" ? "bg-muted text-foreground" : "bg-transparent text-muted-foreground"
-                    )}
-                  >
-                    All
-                  </ToggleGroupItem>
-                  <ToggleGroupItem
-                    value="income"
-                    aria-label="Income transactions"
-                    className={cn(
-                      "!rounded-sm gap-2",
-                      appliedFilters.type === "income" ? "bg-muted text-foreground" : "bg-transparent text-muted-foreground"
-                    )}
-                  >
-                    Income
-                  </ToggleGroupItem>
-                  <ToggleGroupItem
-                    value="expense"
-                    aria-label="Expense transactions"
-                    className={cn(
-                      "!rounded-sm gap-2",
-                      appliedFilters.type === "expense" ? "bg-muted text-foreground" : "bg-transparent text-muted-foreground"
-                    )}
-                  >
-                    Expense
-                  </ToggleGroupItem>
-                  <ToggleGroupItem
-                    value="savings"
-                    aria-label="Savings transactions"
-                    className={cn(
-                      "!rounded-sm gap-2",
-                      appliedFilters.type === "savings" ? "bg-muted text-foreground" : "bg-transparent text-muted-foreground"
-                    )}
-                  >
-                    Savings
-                  </ToggleGroupItem>
-                </ToggleGroup>
+                  options={TYPE_FILTER_OPTIONS}
+                  ariaLabel="Filter transactions by type"
+                  className="grid w-full grid-cols-4 md:inline-flex md:w-max"
+                  itemClassName="flex-1 px-1 min-[375px]:px-2.5 md:flex-none md:px-[13px]"
+                />
               }
               rightSlot={
-                <div className="flex items-center gap-2">
+                <div className="flex w-full items-center gap-2 xl:w-auto">
                   <label htmlFor="transactions-search" className="sr-only">
                     Search transactions
                   </label>
-                  <div className="relative w-full sm:w-[280px] lg:w-[340px]">
-                    <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
+                  <div className="relative min-w-0 flex-1 xl:w-[250px] xl:flex-none">
+                    <Search
+                      className="pointer-events-none absolute left-3 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground"
+                      aria-hidden
+                    />
                     <Input
                       id="transactions-search"
                       type="search"
-                      placeholder="Search description, category, account..."
+                      placeholder="Search transactions..."
                       value={searchInput}
                       onChange={handleSearchChange}
                       onKeyDown={handleSearchKeyDown}
-                      className="w-full rounded-lg pl-9"
-                      aria-label="Search transactions by description, category, or account"
+                      className="h-[39px] w-full rounded-[12px] border-stroke-strong bg-background-alt pl-8 text-xs placeholder:text-muted-foreground/85 focus-visible:border-v3-accent"
+                      aria-label="Search transactions by title, purchase notes, category, or account"
                     />
                   </div>
                   <Button
-                    className="rounded-lg gap-2"
                     type="button"
                     variant="outline"
                     size="sm"
                     onClick={handleFilterSheetOpen}
-                    aria-label="Open advanced filters"
+                    aria-expanded={isFilterSheetOpen}
+                    aria-controls="tx-filters-sheet"
+                    aria-label={
+                      activeFilterCount > 0
+                        ? `Advanced filters, ${activeFilterCount} active`
+                        : "Open advanced filters"
+                    }
+                    className={cn(
+                      "relative h-[39px] w-[40px] min-w-[40px] shrink-0 justify-center gap-1.5 overflow-visible rounded-[12px] border-stroke-strong bg-background-alt p-0 text-[11px] font-bold text-soft transition-[background-color,border-color,box-shadow,color] hover:bg-raised hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring focus-visible:ring-0 md:w-auto md:px-3",
+                      activeFilterCount > 0 && "v4-filter-btn-active",
+                    )}
                   >
-                    <Filter className="size-4 shrink-0" aria-hidden />
-                    Filter
+                    <SlidersHorizontal className="size-3.5 shrink-0" aria-hidden />
+                    <span className="hidden md:inline">Filters</span>
                     {activeFilterCount > 0 ? (
-                      <Badge variant="secondary" className="h-5 rounded-full px-1.5">
+                      <span className="v4-filter-badge" aria-hidden>
                         {activeFilterCount}
-                      </Badge>
+                      </span>
                     ) : null}
                   </Button>
                 </div>
               }
             />
 
-            <TransactionsFiltersSheet
-              open={isFilterSheetOpen}
-              onOpenChange={handleFilterSheetOpenChange}
-              draftFilters={draftFilters}
-              onDraftFilterChange={handleDraftFilterChange}
-              onApplyFilters={handleApplyFilters}
-              onClearAllFilters={handleClearAllFilters}
-              filterValidationError={filterValidationError}
-              filterOptionsError={filterOptionsError}
-              isLoadingFilterOptions={isLoadingFilterOptions}
-              isMonthFilterActive={selectedYyyyMm !== null}
-              accountOptions={accountOptions}
-              categoryOptions={categoryOptions}
-            />
-
-            {selectedTransactionIds.size > 0 ? (
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-muted/30 px-3 py-2">
-                <span className="text-sm text-muted-foreground">
-                  {selectedTransactionIds.size} selected
+            {isSelectionMode || selectedCount > 0 ? (
+              <div
+                aria-label="Selection scope"
+                className="mb-3 flex min-h-[40px] items-center justify-between gap-2 rounded-[13px] border border-stroke-strong bg-chip px-[11px] py-[9px] text-[11px] text-soft xl:hidden"
+              >
+                <strong className="font-bold text-foreground tabular-nums">
+                  {selectedCount > 0 ? `${selectedCount} selected` : "Tap transactions to select"}
+                </strong>
+                <span>
+                  {isAllMatchingActive(selectionScope) || (selectedCount === total && total > 0) ? (
+                    <span className="font-medium text-soft">All matching selected</span>
+                  ) : total > selectedCount ? (
+                    <button
+                      type="button"
+                      onClick={handleSelectAllMatching}
+                      aria-label={`Select all ${total} matching transactions`}
+                      className="cursor-pointer p-1 text-[11px] font-extrabold text-v3-accent underline underline-offset-[3px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      Select all {total} matching
+                    </button>
+                  ) : null}
                 </span>
-                <div className="flex items-center gap-2">
-                  <Button
-                    className="glass glass-outline glass-border glass-highlight rounded-lg"
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => setSelectedTransactionIds(new Set())}
-                  >
-                    Clear selection
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="destructive"
-                    size="sm"
-                    onClick={() => openDeleteDialog(Array.from(selectedTransactionIds))}
-                  >
-                    <Trash2 className="size-4" aria-hidden />
-                    Delete selected
-                  </Button>
-                </div>
               </div>
             ) : null}
+
+            <TransactionsActiveFilterChips
+              chips={activeFilterChips}
+              onRemoveChip={handleRemoveFilterChip}
+              onResetAll={handleResetAllFilters}
+            />
+
+            <TransactionsFiltersSheet
+              key={filterDrawerKey}
+              open={isFilterSheetOpen}
+              onOpenChange={setIsFilterSheetOpen}
+              appliedFilters={appliedFilters}
+              onApplyFilters={handleApplyFilters}
+              filterOptionsError={filterOptionsError}
+              isLoadingFilterOptions={isLoadingFilterOptions}
+              accountOptions={accountOptions}
+              categoryOptions={categoryOptions}
+              summaryCurrencyCode={summary?.totals?.currency_code ?? null}
+            />
 
             <CreateTransactionModal
               key={transactionModalKey}
@@ -1013,12 +1200,15 @@ export const TransactionsPage = () => {
               isLoadingOptions={isLoadingFilterOptions}
               onCompleted={() => {
                 setPage(1)
+                clearSelection()
+                setSelectedRowCache({})
                 setRefreshKey((value) => value + 1)
+                void queryClient.invalidateQueries()
               }}
             />
 
             {errorMessage ? (
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">
+              <div className="mb-3.5 flex flex-wrap items-center justify-between gap-2 rounded-[14px] border border-destructive/30 bg-destructive/10 p-3 text-xs text-destructive">
                 <span>{errorMessage}</span>
                 <Button type="button" variant="outline" size="sm" onClick={handleRetry}>
                   Retry
@@ -1026,31 +1216,44 @@ export const TransactionsPage = () => {
               </div>
             ) : null}
 
-            {isInitialLoading ? <TransactionCardsLoading /> : null}
-
-            {!isInitialLoading ? (
-              <MobileTransactionCards
+            <div className="xl:hidden">
+              <TransactionsActivityFeed
                 rows={rows}
-                selectedTransactionIds={selectedTransactionIds}
+                selectedRowId={activeInspectorRow?.transaction_id ?? null}
+                isSelectionMode={isSelectionMode}
+                selectionScope={selectionScope}
+                isLoading={isInitialLoading}
+                emptyMessage={
+                  activeFilterChips.length > 0
+                    ? "No transactions match the selected period and filters."
+                    : "No transactions recorded yet."
+                }
+                onSelectRow={handleSelectFeedRow}
                 onToggleSelectTransaction={handleToggleSelectTransaction}
-                onEditTransaction={(transaction) => openTransactionModal("edit", transaction)}
-                onCloneTransaction={(transaction) => openTransactionModal("clone", transaction)}
-                onDeleteTransaction={(transactionId) => openDeleteDialog([transactionId])}
               />
-            ) : null}
+            </div>
 
-            <div className="hidden md:block">
+            <div className="hidden xl:block">
               <DataTableBase
                 columns={transactionColumns}
                 data={rows}
                 sorting={sorting}
                 onSortingChange={handleSortingChange}
                 isLoading={isInitialLoading}
-                emptyMessage="No transactions found for this filter."
+                emptyMessage={
+                  activeFilterChips.length > 0
+                    ? "No transactions match the selected period and filters."
+                    : "No transactions recorded yet."
+                }
+                onRowActivate={handleSelectTableRow}
+                getRowAriaLabel={getTableRowAriaLabel}
+                rowClassName={getTableRowClassName}
               />
             </div>
 
             <DataTablePagination
+              compact
+              className="mt-3"
               page={page}
               limit={limit}
               total={total}
@@ -1063,48 +1266,83 @@ export const TransactionsPage = () => {
             />
 
             {isLoading && !isInitialLoading ? (
-              <p className="inline-flex items-center gap-2 text-xs text-muted-foreground">
+              <p className="mt-2 inline-flex items-center gap-2 text-xs text-muted-foreground">
                 <Loader2 className="size-3.5 animate-spin" aria-hidden />
                 Refreshing transactions...
               </p>
             ) : null}
 
-            <AppModal
-              open={isDeleteDialogOpen}
-              onOpenChange={setIsDeleteDialogOpen}
-              title={`Delete ${deleteTransactionIds.length > 1 ? "transactions" : "transaction"}?`}
-              description="This action cannot be undone."
-              size="sm"
-              footer={
-                <>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    onClick={() => setIsDeleteDialogOpen(false)}
-                    disabled={isDeletingTransactions}
-                  >
-                    Cancel
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="destructive"
-                    onClick={handleDeleteTransactions}
-                    disabled={isDeletingTransactions}
-                  >
-                    {isDeletingTransactions ? (
-                      <>
-                        <Loader2 className="size-4 animate-spin" aria-hidden />
-                        Deleting...
-                      </>
-                    ) : (
-                      "Delete"
-                    )}
-                  </Button>
-                </>
-              }
+            <BulkCategoryDialog
+              open={isBulkCategoryOpen}
+              onOpenChange={setIsBulkCategoryOpen}
+              selectedCount={selectedCount}
+              preview={bulkCategoryPreview}
+              isLoadingPreview={isLoadingCategoryPreview}
+              previewError={categoryPreviewError}
+              categoryOptions={categoryOptions}
+              selectedCategoryId={bulkCategoryId}
+              onSelectedCategoryIdChange={setBulkCategoryId}
+              submitError={bulkCategorySubmitError}
+              isSubmitting={isUpdatingBulkCategory}
+              onRetryPreview={() => void loadCategoryPreview(selectionScope)}
+              onConfirm={() => void handleConfirmBulkCategory()}
             />
-          </CardContent>
-        </Card>
+
+            <BulkDeleteDialog
+              open={isDeleteDialogOpen}
+              onOpenChange={(nextOpen) => {
+                setIsDeleteDialogOpen(nextOpen)
+                if (!nextOpen) {
+                  setDeleteTargetScope(null)
+                }
+              }}
+              requestedCount={deleteRequestedCount}
+              preview={bulkDeletePreview}
+              isLoadingPreview={isLoadingDeletePreview}
+              previewError={deletePreviewError}
+              submitError={deleteSubmitError}
+              isDeleting={isDeletingTransactions}
+              hasClientLinkedHint={deleteHasLinkedHint}
+              onRetryPreview={() => {
+                if (deleteTargetScope) void loadDeletePreview(deleteTargetScope)
+              }}
+              onConfirm={() => void handleConfirmBulkDelete()}
+            />
+          </section>
+
+          <div className="hidden md:block xl:hidden">
+            <TransactionInspectorPanel
+              transaction={activeInspectorRow}
+              accountOptions={accountOptions}
+              onEdit={(transaction) => openTransactionModal("edit", transaction)}
+              onClone={(transaction) => openTransactionModal("clone", transaction)}
+              onDelete={(transactionId) => openSingleDeleteDialog(transactionId)}
+            />
+          </div>
+        </div>
+
+        <TransactionsBulkBar
+          selectionScope={selectionScope}
+          totalMatching={total}
+          isSidebarOpen={isSidebarOpen}
+          isExporting={isExportingCsv}
+          isBusy={isExportingCsv || isUpdatingBulkCategory || isDeletingTransactions}
+          onSelectAllMatching={handleSelectAllMatching}
+          onOpenCategoryDialog={handleOpenBulkCategoryDialog}
+          onExportCsv={() => void handleExportCsv()}
+          onOpenDeleteDialog={handleOpenBulkDeleteDialog}
+          onClearSelection={clearSelection}
+        />
+
+        <TransactionDetailSheet
+          transaction={activeInspectorRow}
+          accountOptions={accountOptions}
+          open={isDetailSheetOpen}
+          onOpenChange={setIsDetailSheetOpen}
+          onEdit={(transaction) => openTransactionModal("edit", transaction)}
+          onClone={(transaction) => openTransactionModal("clone", transaction)}
+          onDelete={(transactionId) => openSingleDeleteDialog(transactionId)}
+        />
       </GridItem>
     </>
   )

@@ -9,13 +9,22 @@ export type TransactionSource = "manual" | "recurring" | "transfer" | "external"
 export type TransactionTypeFilter = "all" | TransactionType
 export type TransactionSourceFilter = "all" | TransactionSource
 
+export type TransactionPeriodMode = "all" | "month" | "custom"
+
+export type TransactionPeriodFilter =
+  | { mode: "all" }
+  | { mode: "month"; yyyyMm: number }
+  | { mode: "custom"; dateFrom: string; dateTo: string }
+
+export const DEFAULT_PERIOD_FILTER: TransactionPeriodFilter = {
+  mode: "all",
+}
+
 export type AdvancedFilterState = {
   type: TransactionTypeFilter
   source: TransactionSourceFilter
   account_id: string
   category_id: string
-  date_from: string
-  date_to: string
   amount_min: string
   amount_max: string
 }
@@ -25,8 +34,6 @@ export const DEFAULT_ADVANCED_FILTERS: AdvancedFilterState = {
   source: "all",
   account_id: "",
   category_id: "",
-  date_from: "",
-  date_to: "",
   amount_min: "",
   amount_max: "",
 }
@@ -84,6 +91,7 @@ export type TransactionListItem = {
   type: TransactionType
   source: TransactionSource
   description: string | null
+  notes?: string | null
   metadata: Record<string, unknown> | null
   timestamp: string
   accounting_date: string | null
@@ -160,3 +168,58 @@ export type CategoryFilterOption = {
 }
 
 export type ApiSuccess<T> = ApiEnvelope<T>
+
+export type TransactionBulkFilterPayload = Omit<
+  TransactionsQueryParams,
+  "page" | "limit" | "sort_by" | "sort_order"
+>
+
+export type TransactionSelectionScope =
+  | {
+      kind: "ids"
+      ids: number[]
+    }
+  | {
+      kind: "all_matching"
+      expectedTotal: number
+      excludedIds: number[]
+    }
+
+export type TransactionBulkApiScope =
+  | {
+      mode: "ids"
+      transaction_ids: number[]
+    }
+  | {
+      mode: "filter"
+      filters: TransactionBulkFilterPayload
+      exclude_ids: number[]
+      expected_total?: number
+    }
+
+export type BulkPreviewData = {
+  matched_count: number
+  effective_delete_count: number
+  linked_extra_count: number
+  distinct_types: TransactionType[]
+  has_mixed_types: boolean
+  has_internal_transfer: boolean
+  has_mirror_leg: boolean
+  has_amortized_slice: boolean
+  can_bulk_recategorize: boolean
+  recategorize_block_reason: "mixed_types" | "linked_transactions" | null
+  common_category_id: number | null
+}
+
+export type BulkCategoryUpdateData = {
+  updated_count: number
+  category_id: number
+  transaction_type: TransactionType
+}
+
+export type BulkDeleteData = {
+  requested_count: number
+  deleted_count: number
+  linked_extra_count: number
+  affected_account_ids: number[]
+}

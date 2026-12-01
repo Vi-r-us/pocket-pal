@@ -32,6 +32,7 @@ const defineTransactionModel = (sequelize) => {
         defaultValue: "manual",
       }, // manual, recurring, transfer, external
       description: { type: DataTypes.TEXT, allowNull: true, defaultValue: "" },
+      notes: { type: DataTypes.TEXT, allowNull: true, defaultValue: null },
       metadata: { type: DataTypes.JSONB, allowNull: true },
 
       timestamp: { type: DataTypes.DATE, allowNull: false, defaultValue: DataTypes.NOW },

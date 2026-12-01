@@ -29,6 +29,7 @@ const IMPORT_FIELD_CATALOG = {
     optionalFields: [
       { key: "currency", label: "Currency (ISO code)" },
       { key: "description", label: "Description" },
+      { key: "notes", label: "Purchase Notes" },
       { key: "source", label: "Source" },
       { key: "timestamp", label: "Timestamp (ISO)" },
     ],
@@ -410,6 +411,7 @@ const commitTransactions = async ({ userId, rows, fieldMapping }) => {
         type,
         currency: getMappedValue(row, fieldMapping, "currency") || undefined,
         description: getMappedValue(row, fieldMapping, "description") || undefined,
+        notes: getMappedValue(row, fieldMapping, "notes") || undefined,
         source: getMappedValue(row, fieldMapping, "source") || "external",
         timestamp: getMappedValue(row, fieldMapping, "timestamp") || undefined,
         ...(String(type).toLowerCase() === "savings" ? { savings_mode: "allocate" } : {}),

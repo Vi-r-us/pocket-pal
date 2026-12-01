@@ -5,6 +5,37 @@ import {
   VALID_TRANSACTION_SOURCES,
 } from "../constants/constants.js";
 import { VALID_SAVINGS_MODES } from "../utils/savingsTransaction.js";
+import {
+  MAX_TRANSACTION_NOTES_RAW_LENGTH,
+  normalizeAndValidateTransactionNotes,
+} from "../utils/transactionNotes.js";
+
+const validateNotesField = (value, helpers) => {
+  if (value === null || value === "") return null;
+  if (typeof value !== "string") {
+    return helpers.error("any.custom", { message: "Notes must be a text string" });
+  }
+  const { canonical, error } = normalizeAndValidateTransactionNotes(value);
+  if (error) {
+    return helpers.error("any.custom", { message: error });
+  }
+  return canonical;
+};
+
+const optionalTransactionNotesSchema = Joi.alternatives()
+  .try(
+    Joi.valid(null),
+    Joi.string()
+      .allow("")
+      .max(MAX_TRANSACTION_NOTES_RAW_LENGTH)
+      .messages({ "string.max": `Notes must be at most ${MAX_TRANSACTION_NOTES_RAW_LENGTH} characters` })
+  )
+  .optional()
+  .custom(validateNotesField)
+  .messages({
+    "alternatives.types": "Notes must be a string or null",
+    "any.custom": "{{#message}}",
+  });
 
 /** Schema for creating a transaction. Currency comes from account if not provided. */
 const createTransactionSchema = Joi.object({
@@ -42,6 +73,7 @@ const createTransactionSchema = Joi.object({
       "any.only": `Source must be one of: ${VALID_TRANSACTION_SOURCES.join(", ")}`,
     }),
   description: Joi.string().trim().allow("").optional(),
+  notes: optionalTransactionNotesSchema,
   metadata: Joi.object().optional(),
   timestamp: Joi.date().iso().optional().messages({
     "date.format": "timestamp must be in ISO 8601 format (e.g. 2026-02-16 or 2026-02-16T10:30:00.000Z)",
@@ -110,8 +142,7 @@ const createTransactionSchema = Joi.object({
   })
   .options({ convert: true });
 
-/** Used for GET list: optional filters (query params). */
-const fetchTransactionsSchema = Joi.object({
+const transactionFilterFields = {
   account_id: Joi.number().integer().positive().optional().messages({
     "number.base": "Account ID must be a number",
   }),
@@ -151,37 +182,47 @@ const fetchTransactionsSchema = Joi.object({
   date_to: Joi.date().optional().messages({
     "date.base": "date_to must be a valid date",
   }),
-  page: Joi.number().integer().min(1).optional().default(1).messages({
-    "number.base": "page must be a number",
-    "number.integer": "page must be an integer",
-    "number.min": "page must be at least 1",
-  }),
-  limit: Joi.number().integer().min(1).max(100).optional().default(20).messages({
-    "number.base": "limit must be a number",
-    "number.integer": "limit must be an integer",
-    "number.min": "limit must be at least 1",
-    "number.max": "limit must be at most 100",
-  }),
-  sort_by: Joi.string().trim().valid("timestamp", "amount_minor").optional().default("timestamp").messages({
-    "any.only": "sort_by must be one of: timestamp, amount_minor",
-  }),
-  sort_order: Joi.string().trim().lowercase().valid("asc", "desc").optional().default("desc").messages({
-    "any.only": "sort_order must be one of: asc, desc",
-  }),
-})
-  .custom((value, helpers) => {
-    if (value.date_from && value.date_to && new Date(value.date_from) > new Date(value.date_to)) {
-      return helpers.error("any.invalid", { message: "date_from must be less than or equal to date_to" });
-    }
-    if (value.amount_min != null && value.amount_max != null && value.amount_min > value.amount_max) {
-      return helpers.error("any.invalid", { message: "amount_min must be less than or equal to amount_max" });
-    }
-    return value;
+};
+
+const addFilterRangeValidation = (schema) =>
+  schema
+    .custom((value, helpers) => {
+      if (value.date_from && value.date_to && new Date(value.date_from) > new Date(value.date_to)) {
+        return helpers.error("any.invalid", { message: "date_from must be less than or equal to date_to" });
+      }
+      if (value.amount_min != null && value.amount_max != null && value.amount_min > value.amount_max) {
+        return helpers.error("any.invalid", { message: "amount_min must be less than or equal to amount_max" });
+      }
+      return value;
+    })
+    .messages({
+      "any.invalid": "{{#message}}",
+    })
+    .options({ convert: true });
+
+/** Used for GET list: optional filters (query params). */
+const fetchTransactionsSchema = addFilterRangeValidation(
+  Joi.object({
+    ...transactionFilterFields,
+    page: Joi.number().integer().min(1).optional().default(1).messages({
+      "number.base": "page must be a number",
+      "number.integer": "page must be an integer",
+      "number.min": "page must be at least 1",
+    }),
+    limit: Joi.number().integer().min(1).max(100).optional().default(20).messages({
+      "number.base": "limit must be a number",
+      "number.integer": "limit must be an integer",
+      "number.min": "limit must be at least 1",
+      "number.max": "limit must be at most 100",
+    }),
+    sort_by: Joi.string().trim().valid("timestamp", "amount_minor").optional().default("timestamp").messages({
+      "any.only": "sort_by must be one of: timestamp, amount_minor",
+    }),
+    sort_order: Joi.string().trim().lowercase().valid("asc", "desc").optional().default("desc").messages({
+      "any.only": "sort_order must be one of: asc, desc",
+    }),
   })
-  .messages({
-    "any.invalid": "{{#message}}",
-  })
-  .options({ convert: true });
+);
 
 /** Used for get-one, update, delete: ?id= (transaction_id). */
 const transactionIdQuerySchema = Joi.object({
@@ -213,6 +254,7 @@ const updateTransactionSchema = Joi.object({
       "any.only": `Type must be one of: ${VALID_TRANSACTION_TYPES.join(", ")}`,
     }),
   description: Joi.string().trim().allow("").optional(),
+  notes: optionalTransactionNotesSchema,
   metadata: Joi.object().optional(),
   source: Joi.string()
     .lowercase()
@@ -238,6 +280,84 @@ const updateTransactionSchema = Joi.object({
   })
   .options({ convert: true });
 
+const MAX_BULK_IDS = 1000;
+
+const bulkFilterSchema = addFilterRangeValidation(Joi.object({ ...transactionFilterFields }));
+
+const buildBulkScopeSchema = ({ requireExpectedTotal = false } = {}) => {
+  const expectedTotalSchema = requireExpectedTotal
+    ? Joi.number().integer().min(1).required().messages({
+        "number.base": "expected_total must be a number",
+        "number.integer": "expected_total must be an integer",
+        "number.min": "expected_total must be at least 1",
+        "any.required": "expected_total is required for filter-based bulk mutations",
+      })
+    : Joi.number().integer().min(1).optional().messages({
+        "number.base": "expected_total must be a number",
+        "number.integer": "expected_total must be an integer",
+        "number.min": "expected_total must be at least 1",
+      });
+
+  return Joi.alternatives()
+    .try(
+      Joi.object({
+        mode: Joi.valid("ids").required(),
+        transaction_ids: Joi.array()
+          .items(Joi.number().integer().positive())
+          .min(1)
+          .max(MAX_BULK_IDS)
+          .required()
+          .messages({
+            "array.min": "Select at least 1 transaction",
+            "array.max": `At most ${MAX_BULK_IDS} transactions can be targeted per bulk request`,
+            "any.required": "transaction_ids is required when mode is ids",
+          }),
+      }).options({ convert: true }),
+      Joi.object({
+        mode: Joi.valid("filter").required(),
+        filters: bulkFilterSchema.optional().default({}),
+        exclude_ids: Joi.array()
+          .items(Joi.number().integer().positive())
+          .max(MAX_BULK_IDS)
+          .optional()
+          .default([])
+          .messages({
+            "array.max": `At most ${MAX_BULK_IDS} excluded IDs can be supplied per request`,
+          }),
+        expected_total: expectedTotalSchema,
+      }).options({ convert: true })
+    )
+    .messages({
+      "alternatives.match": "Selection scope must specify either mode='ids' with transaction_ids or mode='filter'",
+    });
+};
+
+const bulkPreviewSchema = Joi.object({
+  scope: buildBulkScopeSchema({ requireExpectedTotal: false }).required(),
+}).options({ convert: true });
+
+const bulkCategorySchema = Joi.object({
+  scope: buildBulkScopeSchema({ requireExpectedTotal: true }).required(),
+  category_id: Joi.number().integer().positive().required().messages({
+    "number.base": "Category ID must be a number",
+    "any.required": "Category ID is required",
+  }),
+}).options({ convert: true });
+
+const bulkDeleteSchema = Joi.object({
+  scope: buildBulkScopeSchema({ requireExpectedTotal: true }).required(),
+}).options({ convert: true });
+
+const exportTransactionsSchema = Joi.object({
+  scope: buildBulkScopeSchema({ requireExpectedTotal: false }).required(),
+  sort_by: Joi.string().trim().valid("timestamp", "amount_minor").optional().default("timestamp").messages({
+    "any.only": "sort_by must be one of: timestamp, amount_minor",
+  }),
+  sort_order: Joi.string().trim().lowercase().valid("asc", "desc").optional().default("desc").messages({
+    "any.only": "sort_order must be one of: asc, desc",
+  }),
+}).options({ convert: true });
+
 const validateCreateTransaction = (data) => {
   return createTransactionSchema.validate(data, { abortEarly: false });
 };
@@ -254,4 +374,30 @@ const validateUpdateTransaction = (data) => {
   return updateTransactionSchema.validate(data, { abortEarly: false });
 };
 
-export { validateCreateTransaction, validateFetchTransactions, validateTransactionIdQuery, validateUpdateTransaction };
+const validateBulkPreview = (data) => {
+  return bulkPreviewSchema.validate(data, { abortEarly: false });
+};
+
+const validateBulkCategory = (data) => {
+  return bulkCategorySchema.validate(data, { abortEarly: false });
+};
+
+const validateBulkDelete = (data) => {
+  return bulkDeleteSchema.validate(data, { abortEarly: false });
+};
+
+const validateExportTransactions = (data) => {
+  return exportTransactionsSchema.validate(data, { abortEarly: false });
+};
+
+export {
+  MAX_BULK_IDS,
+  validateBulkCategory,
+  validateBulkDelete,
+  validateBulkPreview,
+  validateCreateTransaction,
+  validateExportTransactions,
+  validateFetchTransactions,
+  validateTransactionIdQuery,
+  validateUpdateTransaction,
+};

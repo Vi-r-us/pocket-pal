@@ -1,9 +1,27 @@
-import { createElement, useMemo, useState } from "react"
-import { CircleDollarSign, Loader2 } from "lucide-react"
-import { AppModal } from "@/components/modals"
-import { Badge } from "@/components/ui/badge"
+import { createElement, useMemo, useRef, useState } from "react"
+import {
+  ArrowUpRight,
+  Check,
+  ChevronDown,
+  ChevronLeft,
+  Copy,
+  Info,
+  Loader2,
+  Pencil,
+  Plus,
+  Trash2,
+  X,
+} from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import {
@@ -15,23 +33,55 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetTitle,
+} from "@/components/ui/sheet"
+import {
+  hasNonEmptyNotes,
+} from "@/features/transactions/utils/noteMarkdown"
+import {
+  formatMinorCurrency,
+} from "@/features/transactions/utils/presentation"
+import {
+  buildAccountingDate,
+  buildInitialFormState,
+  buildTransactionMutationPayload,
+  computeAmortizationPreview,
+  describeReviewFinancialEffects,
+  EXTERNAL_TRANSFER_DESTINATION_VALUE,
+  formatMinorToMajorString,
+  getTransactionEditConstraints,
+  isTransactionFormDirty,
+  parseMajorAmountToMinor,
+  validateTransactionDetailsStep,
+  type FormErrors,
+  type FormState,
+  type TransactionEditConstraints,
+  type TransactionModalMode,
+} from "@/features/transactions/utils/transactionForm"
+import { RichNotesContent } from "./RichNotesContent"
+import { RichNotesEditor } from "./RichNotesEditor"
+import { TransactionsDatePicker } from "./TransactionsDatePicker"
+import { TransactionsTimePicker } from "./TransactionsTimePicker"
+import { useMediaQuery } from "@/hooks/useMediaQuery"
 import { api } from "@/lib/api"
-import { getInlineErrorMessage } from "@/lib/errors/normalize"
 import { resolveCategoryIcon } from "@/lib/categoryIcons"
+import { getInlineErrorMessage } from "@/lib/errors/normalize"
 import { cn } from "@/lib/utils"
-import type {
-  AccountFilterOption,
-  ApiSuccess,
-  CategoryFilterOption,
-  SavingsMode,
-  TransactionListItem,
-  TransactionType,
+import {
+  getAmortizationMeta,
+  type AccountFilterOption,
+  type ApiSuccess,
+  type CategoryFilterOption,
+  type SavingsMode,
+  type TransactionListItem,
+  type TransactionType,
 } from "@/types/transaction"
-import { Separator } from "@/components/ui/separator"
 
-type StepKey = "details" | "more-details" | "review"
-export type TransactionModalMode = "create" | "edit" | "clone"
+export type { TransactionModalMode }
 
 type CreateTransactionModalProps = {
   open: boolean
@@ -44,201 +94,42 @@ type CreateTransactionModalProps = {
   onCompleted: () => void
 }
 
-type FormErrors = {
-  amount?: string
-  account_id?: string
-  category_id?: string
-  destination_account_id?: string
+type Stage = "details" | "review"
+
+const MINUS_SIGN = "\u2212"
+
+const TYPE_AMOUNT_CLASSES: Record<TransactionType, string> = {
+  income: "text-type-income",
+  expense: "text-type-expense",
+  savings: "text-type-savings",
 }
 
-type FormState = {
-  step: StepKey
-  type: TransactionType
-  payee: string
-  notes: string
-  amountMajor: string
-  dateValue: string
-  timeValue: string
-  accountId: string
-  categoryId: string
-  savingsMode: SavingsMode
-  destinationAccountId: string
-  countTowardNextMonth: boolean
-  amortizeMonths: string
+const getModalTitle = (mode: TransactionModalMode): string => {
+  if (mode === "edit") return "Edit transaction"
+  if (mode === "clone") return "Clone transaction"
+  return "New transaction"
 }
 
-const STEP_ORDER: StepKey[] = ["details", "more-details", "review"]
-
-/** Sentinel value for outbound savings (money left the account, not to another PocketPal account). */
-const EXTERNAL_TRANSFER_DESTINATION_VALUE = "__external__"
-
-const getStepIndex = (step: StepKey) => STEP_ORDER.indexOf(step)
-
-const toDateString = (value: Date) => {
-  const y = value.getFullYear()
-  const m = String(value.getMonth() + 1).padStart(2, "0")
-  const d = String(value.getDate()).padStart(2, "0")
-  return `${y}-${m}-${d}`
-}
-
-const toTimeString = (value: Date) => {
-  const hh = String(value.getHours()).padStart(2, "0")
-  const mm = String(value.getMinutes()).padStart(2, "0")
-  return `${hh}:${mm}`
-}
-
-const toMajorAmountString = (minor: number | string) => {
-  const normalizedMinor = typeof minor === "number" ? minor : Number(minor)
-  if (!Number.isFinite(normalizedMinor)) return ""
-  return (normalizedMinor / 100).toFixed(2)
-}
-
-const parseDescriptionParts = (description: string | null | undefined) => {
-  const normalized = (description || "").trim()
-  if (!normalized) {
-    return { payee: "", notes: "" }
-  }
-
-  const notesMatch = normalized.match(/^(.*?)\s*\((.*)\)\s*$/)
-  if (notesMatch) {
-    return {
-      payee: (notesMatch[1] || "").trim(),
-      notes: (notesMatch[2] || "").trim(),
-    }
-  }
-
-  const emDashIndex = normalized.indexOf(" — ")
-  if (emDashIndex >= 0) {
-    return {
-      payee: normalized.slice(0, emDashIndex).trim(),
-      notes: normalized.slice(emDashIndex + 3).trim(),
-    }
-  }
-
-  return { payee: normalized, notes: "" }
-}
-
-const buildDescription = (payee: string, notes: string) => {
-  const normalizedPayee = payee.trim()
-  const normalizedNotes = notes.trim()
-  if (normalizedPayee && normalizedNotes) {
-    return `${normalizedPayee} (${normalizedNotes})`
-  }
-  if (normalizedPayee) return normalizedPayee
-  if (normalizedNotes) return normalizedNotes
-  return ""
-}
-
-const parseSavingsFormFields = (
-  initialTransaction: TransactionListItem | null,
-): { savingsMode: SavingsMode; destinationAccountId: string } => {
-  const metadata = initialTransaction?.metadata
-  if (!metadata || typeof metadata !== "object" || Array.isArray(metadata)) {
-    return { savingsMode: "allocate", destinationAccountId: "" }
-  }
-
-  const savingsMode: SavingsMode = metadata.savings_mode === "transfer" ? "transfer" : "allocate"
-  const destinationAccountId =
-    metadata.destination_account_id != null
-      ? String(metadata.destination_account_id)
-      : savingsMode === "transfer"
-        ? EXTERNAL_TRANSFER_DESTINATION_VALUE
-        : ""
-
-  return { savingsMode, destinationAccountId }
-}
-
-const buildInitialFormState = (
-  mode: TransactionModalMode,
-  initialTransaction: TransactionListItem | null,
-): FormState => {
-  const now = new Date()
-  if (!initialTransaction || mode === "create") {
-    return {
-      step: "details",
-      type: "expense",
-      payee: "",
-      notes: "",
-      amountMajor: "",
-      dateValue: toDateString(now),
-      timeValue: toTimeString(now),
-      accountId: "",
-      categoryId: "",
-      savingsMode: "allocate",
-      destinationAccountId: "",
-      countTowardNextMonth: false,
-      amortizeMonths: "1",
-    }
-  }
-
-  const savingsFields = parseSavingsFormFields(initialTransaction)
-
-  const descriptionParts = parseDescriptionParts(initialTransaction.description)
-  const parsedTimestamp = new Date(initialTransaction.timestamp)
-  const hasValidTimestamp = !Number.isNaN(parsedTimestamp.getTime())
-  return {
-    step: "details",
-    type: initialTransaction.type,
-    payee: descriptionParts.payee,
-    notes: descriptionParts.notes,
-    amountMajor: toMajorAmountString(initialTransaction.amount_minor),
-    dateValue: hasValidTimestamp ? toDateString(parsedTimestamp) : toDateString(now),
-    timeValue: hasValidTimestamp ? toTimeString(parsedTimestamp) : toTimeString(now),
-    accountId: String(initialTransaction.account?.account_id ?? ""),
-    categoryId: String(initialTransaction.category?.category_id ?? ""),
-    savingsMode: savingsFields.savingsMode,
-    destinationAccountId: savingsFields.destinationAccountId,
-    countTowardNextMonth: isNextMonthAttribution(
-      initialTransaction.accounting_date,
-      initialTransaction.timestamp,
-    ),
-    amortizeMonths: "1",
-  }
-}
-
-const buildAccountingDate = (dateValue: string, on: boolean) => {
-  if (!on || !dateValue) return null
-  const parsed = new Date(`${dateValue}T00:00`)
-  if (Number.isNaN(parsed.getTime())) return null
-  return toDateString(new Date(parsed.getFullYear(), parsed.getMonth() + 1, 1))
-}
-
-const isNextMonthAttribution = (accountingDate: string | null, timestamp: string) => {
-  if (!accountingDate) return false
-  const accounting = new Date(`${accountingDate.slice(0, 10)}T00:00`)
-  const transaction = new Date(timestamp)
-  if (Number.isNaN(accounting.getTime()) || Number.isNaN(transaction.getTime())) return false
-  const expected = new Date(transaction.getFullYear(), transaction.getMonth() + 1, 1)
-  return accounting.getFullYear() === expected.getFullYear() && accounting.getMonth() === expected.getMonth()
-}
-
-const buildTimestampIso = (dateValue: string, timeValue: string) => {
-  if (!dateValue) return null
-  const normalizedTime = timeValue || "00:00"
-  const timestamp = new Date(`${dateValue}T${normalizedTime}`)
-  if (Number.isNaN(timestamp.getTime())) return null
-  return timestamp.toISOString()
-}
-
-const parseMajorAmountToMinor = (rawAmount: string) => {
-  const normalized = rawAmount.trim().replace(/,/g, "")
-  if (!normalized) return null
-  if (!/^\d+(\.\d{1,2})?$/.test(normalized)) return null
-  const parsed = Number(normalized)
-  if (!Number.isFinite(parsed) || parsed <= 0) return null
-  return Math.round(parsed * 100)
-}
-
-const getModalTitle = (mode: TransactionModalMode) => {
-  if (mode === "edit") return "Edit Transaction"
-  if (mode === "clone") return "Clone Transaction"
-  return "Add Transaction"
-}
-
-const getSubmitLabel = (mode: TransactionModalMode) => {
+const getSubmitLabel = (mode: TransactionModalMode): string => {
   if (mode === "edit") return "Save Changes"
   if (mode === "clone") return "Create Clone"
   return "Save Transaction"
+}
+
+const getCurrencySymbol = (currencyCode: string): string => {
+  if (!currencyCode) return ""
+  try {
+    const parts = new Intl.NumberFormat("en-IN", {
+      style: "currency",
+      currency: currencyCode,
+      minimumFractionDigits: 0,
+      maximumFractionDigits: 0,
+    }).formatToParts(0)
+    const symbolPart = parts.find((part) => part.type === "currency")
+    return symbolPart?.value || currencyCode
+  } catch {
+    return currencyCode
+  }
 }
 
 export const CreateTransactionModal = ({
@@ -251,10 +142,51 @@ export const CreateTransactionModal = ({
   isLoadingOptions,
   onCompleted,
 }: CreateTransactionModalProps) => {
-  const [form, setForm] = useState<FormState>(() => buildInitialFormState(mode, initialTransaction))
+  const isMobile = useMediaQuery("(max-width: 767px)")
+  const [stage, setStage] = useState<Stage>("details")
+  const [form, setForm] = useState<FormState>(() =>
+    buildInitialFormState(mode, initialTransaction),
+  )
+  const [showBudgetOptions, setShowBudgetOptions] = useState<boolean>(() => {
+    const initial = buildInitialFormState(mode, initialTransaction)
+    return initial.countTowardNextMonth || Number(initial.amortizeMonths) > 1
+  })
   const [errors, setErrors] = useState<FormErrors>({})
   const [submitError, setSubmitError] = useState("")
   const [isSubmitting, setIsSubmitting] = useState(false)
+  const [isConfirmDiscardOpen, setIsConfirmDiscardOpen] = useState(false)
+  const submittingRef = useRef(false)
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null)
+
+  const initialFormSnapshot = useMemo(
+    () => buildInitialFormState(mode, initialTransaction),
+    // Computed once per modal mount (`key={transactionModalKey}` remounts per open).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  )
+
+  const constraints: TransactionEditConstraints = useMemo(
+    () =>
+      mode === "edit" && initialTransaction
+        ? getTransactionEditConstraints(initialTransaction)
+        : {
+            isMirrorLeg: false,
+            isInternalTransfer: false,
+            isExternalTransfer: false,
+            isAmortizedSlice: false,
+            areCoreFinancialFieldsLocked: false,
+            lockReason: null,
+          },
+    [mode, initialTransaction],
+  )
+
+  const amortizationMeta = useMemo(
+    () =>
+      mode === "edit" && initialTransaction
+        ? getAmortizationMeta(initialTransaction.metadata)
+        : null,
+    [mode, initialTransaction],
+  )
 
   const filteredCategories = useMemo(
     () => categoryOptions.filter((category) => category.type === form.type),
@@ -263,7 +195,6 @@ export const CreateTransactionModal = ({
 
   const groupedCategories = useMemo(() => {
     const groups = new Map<string, { key: string; label: string; items: CategoryFilterOption[] }>()
-
     for (const category of filteredCategories) {
       const groupName = category.group?.name?.trim() || "Other categories"
       const groupId = category.group?.group_id ? String(category.group.group_id) : "none"
@@ -273,34 +204,33 @@ export const CreateTransactionModal = ({
       }
       groups.get(key)?.items.push(category)
     }
-
     return Array.from(groups.values())
   }, [filteredCategories])
 
-  const selectedAccount = accountOptions.find((account) => String(account.account_id) === form.accountId)
-  const selectedCategory = filteredCategories.find((category) => String(category.category_id) === form.categoryId)
+  const selectedAccount = accountOptions.find(
+    (account) => String(account.account_id) === form.accountId,
+  )
+  const selectedCategory = filteredCategories.find(
+    (category) => String(category.category_id) === form.categoryId,
+  )
   const selectedDestinationAccount = accountOptions.find(
     (account) => String(account.account_id) === form.destinationAccountId,
   )
-  const selectedCurrencyCode = selectedAccount?.currency_code || ""
-  const isExternalTransferDestination = form.destinationAccountId === EXTERNAL_TRANSFER_DESTINATION_VALUE
-  const isTransferLocked =
-    mode === "edit" &&
-    initialTransaction?.metadata != null &&
-    typeof initialTransaction.metadata === "object" &&
-    !Array.isArray(initialTransaction.metadata) &&
-    initialTransaction.metadata.savings_mode === "transfer" &&
-    initialTransaction.metadata.destination_account_id != null
+  const selectedCurrencyCode =
+    selectedAccount?.currency_code?.trim().toUpperCase() ||
+    initialTransaction?.currency?.trim().toUpperCase() ||
+    ""
+  const isExternalTransferDestination =
+    form.destinationAccountId === EXTERNAL_TRANSFER_DESTINATION_VALUE
 
   const destinationAccountOptions = useMemo(() => {
     if (!form.accountId || !selectedCurrencyCode) return []
-
     return accountOptions
       .filter(
         (account) =>
           account.is_active !== false &&
           String(account.account_id) !== form.accountId &&
-          account.currency_code === selectedCurrencyCode,
+          account.currency_code?.trim().toUpperCase() === selectedCurrencyCode,
       )
       .sort((left, right) => {
         const leftIsSavings = left.type === "savings" ? 0 : 1
@@ -309,484 +239,530 @@ export const CreateTransactionModal = ({
         return left.name.localeCompare(right.name)
       })
   }, [accountOptions, form.accountId, selectedCurrencyCode])
-  const currentStepIndex = getStepIndex(form.step)
-
-  const accountingDateValue = buildAccountingDate(form.dateValue, form.type === "income" && form.countTowardNextMonth)
-  const nextMonthLabel = accountingDateValue
-    ? new Date(`${accountingDateValue}T00:00`).toLocaleDateString(undefined, { month: "long", year: "numeric" })
-    : ""
 
   const amortizeMonthsCount = Number(form.amortizeMonths) || 1
   const isAmortized = form.type === "expense" && mode !== "edit" && amortizeMonthsCount > 1
+
   const amortizationSummary = useMemo(() => {
     if (!isAmortized) return null
-    const totalMinor = parseMajorAmountToMinor(form.amountMajor)
-    if (totalMinor === null || !form.dateValue) return null
-    const perMonthMajor = (totalMinor / amortizeMonthsCount / 100).toFixed(2)
-    const start = new Date(`${form.dateValue}T00:00`)
-    if (Number.isNaN(start.getTime())) return null
-    const startLabel = new Date(start.getFullYear(), start.getMonth(), 1).toLocaleDateString(undefined, {
-      month: "short",
-      year: "numeric",
-    })
-    const endLabel = new Date(start.getFullYear(), start.getMonth() + amortizeMonthsCount - 1, 1).toLocaleDateString(
-      undefined,
-      { month: "short", year: "numeric" },
+    return computeAmortizationPreview(
+      form.amountMajor,
+      form.dateValue,
+      amortizeMonthsCount,
+      selectedCurrencyCode || "INR",
     )
-    return { perMonthMajor, startLabel, endLabel }
-  }, [isAmortized, form.amountMajor, form.dateValue, amortizeMonthsCount])
+  }, [isAmortized, form.amountMajor, form.dateValue, amortizeMonthsCount, selectedCurrencyCode])
 
-  const getStepTriggerClassName = (step: StepKey) => {
-    const stepIndex = getStepIndex(step)
-    const isCurrentStep = stepIndex === currentStepIndex
-    const isCompletedStep = stepIndex < currentStepIndex
+  const accountingDateValue = buildAccountingDate(
+    form.dateValue,
+    form.type === "income" && form.countTowardNextMonth,
+  )
+  const nextMonthLabel = accountingDateValue
+    ? new Date(`${accountingDateValue}T00:00`).toLocaleDateString(undefined, {
+        month: "long",
+        year: "numeric",
+      })
+    : ""
 
-    return cn(
-      "justify-start text-sm rounded-md px-4 border-2 transition-colors",
-      isCurrentStep && "border-primary bg-primary text-primary-foreground hover:bg-primary/90 focus-visible:bg-primary/90",
-      isCompletedStep && "border-primary/40 bg-primary/10 text-foreground hover:bg-primary/15 focus-visible:bg-primary/15",
-      !isCurrentStep && !isCompletedStep && "border-border bg-muted/20 text-muted-foreground hover:bg-muted/30 focus-visible:bg-muted/30",
-    )
+  const reviewEffectsText = useMemo(
+    () =>
+      describeReviewFinancialEffects(
+        form,
+        constraints,
+        selectedAccount,
+        selectedDestinationAccount,
+        selectedCurrencyCode || "INR",
+        mode,
+      ),
+    [
+      form,
+      constraints,
+      selectedAccount,
+      selectedDestinationAccount,
+      selectedCurrencyCode,
+      mode,
+    ],
+  )
+
+  const closeAndReset = () => {
+    setErrors({})
+    setSubmitError("")
+    setIsSubmitting(false)
+    setStage("details")
+    setIsConfirmDiscardOpen(false)
+    onOpenChange(false)
   }
 
-  const getStepSeparatorClassName = (stepBeforeSeparator: StepKey) => {
-    const stepIndex = getStepIndex(stepBeforeSeparator)
-    const isCompletedPath = stepIndex < currentStepIndex
-    return cn("w-[2px] ml-10 h-[1.5rem] align-middle", isCompletedPath ? "bg-primary" : "bg-border")
-  }
-
-  const handleModalOpenChange = (nextOpen: boolean) => {
-    if (!nextOpen) {
-      setErrors({})
-      setSubmitError("")
-      setIsSubmitting(false)
+  const handleRequestClose = () => {
+    if (submittingRef.current || isSubmitting) return
+    if (isConfirmDiscardOpen) return
+    if (isTransactionFormDirty(initialFormSnapshot, form)) {
+      setIsConfirmDiscardOpen(true)
+      return
     }
-    onOpenChange(nextOpen)
+    closeAndReset()
   }
 
   const handleTypeChange = (nextType: TransactionType) => {
+    if (constraints.areCoreFinancialFieldsLocked) return
     const shouldClearCategory =
       !!form.categoryId &&
       !categoryOptions.some(
-        (category) => String(category.category_id) === form.categoryId && category.type === nextType,
+        (category) =>
+          String(category.category_id) === form.categoryId && category.type === nextType,
       )
-    setForm((previous) => ({
-      ...previous,
+    setForm((prev) => ({
+      ...prev,
       type: nextType,
-      categoryId: shouldClearCategory ? "" : previous.categoryId,
+      categoryId: shouldClearCategory ? "" : prev.categoryId,
       ...(nextType !== "savings"
         ? { savingsMode: "allocate" as SavingsMode, destinationAccountId: "" }
         : {}),
       ...(nextType !== "income" ? { countTowardNextMonth: false } : {}),
       ...(nextType !== "expense" ? { amortizeMonths: "1" } : {}),
     }))
+    setErrors({})
   }
 
-  const validateStep = (targetStep: StepKey) => {
-    const nextErrors: FormErrors = {}
-
-    if (targetStep === "details" || targetStep === "review") {
-      const amountMinor = parseMajorAmountToMinor(form.amountMajor)
-      if (amountMinor === null) {
-        nextErrors.amount = "Enter a valid amount greater than 0"
-      }
+  const focusFirstValidationError = (nextErrors: FormErrors) => {
+    const fieldOrder: Array<{ key: keyof FormErrors; elementId: string }> = [
+      { key: "amount", elementId: "tx-amount" },
+      { key: "account_id", elementId: "tx-account" },
+      { key: "category_id", elementId: "tx-category" },
+      { key: "date", elementId: "tx-date" },
+      { key: "time", elementId: "tx-time" },
+      { key: "destination_account_id", elementId: "tx-destination" },
+      { key: "amortize_months", elementId: "tx-amortize-months" },
+      { key: "notes", elementId: "tx-notes" },
+    ]
+    const first = fieldOrder.find((item) => Boolean(nextErrors[item.key]))
+    if (!first) return
+    if (first.key === "amortize_months") {
+      setShowBudgetOptions(true)
     }
+    requestAnimationFrame(() => {
+      const target = document.getElementById(first.elementId)
+      target?.scrollIntoView({ block: "center", behavior: "smooth" })
+      target?.focus()
+    })
+  }
 
-    if (targetStep === "more-details" || targetStep === "review") {
-      if (!form.accountId) {
-        nextErrors.account_id = "Select an account"
-      }
-      if (!form.categoryId) {
-        nextErrors.category_id = "Select a category"
-      }
-      if (
-        form.type === "savings" &&
-        form.savingsMode === "transfer" &&
-        !isTransferLocked &&
-        !isExternalTransferDestination &&
-        !form.destinationAccountId
-      ) {
-        nextErrors.destination_account_id = "Select a destination account"
-      }
-    }
-
+  const goToReview = () => {
+    const nextErrors = validateTransactionDetailsStep(
+      form,
+      constraints,
+      selectedCurrencyCode || "INR",
+      mode,
+    )
     setErrors(nextErrors)
-    return Object.keys(nextErrors).length === 0
+    if (Object.keys(nextErrors).length > 0) {
+      focusFirstValidationError(nextErrors)
+      return
+    }
+    setSubmitError("")
+    setStage("review")
+    scrollContainerRef.current?.scrollTo({ top: 0 })
   }
 
-  const goToNextStep = () => {
-    if (!validateStep(form.step)) return
-    const currentIndex = STEP_ORDER.indexOf(form.step)
-    const nextStep = STEP_ORDER[Math.min(currentIndex + 1, STEP_ORDER.length - 1)]
-    setForm((previous) => ({ ...previous, step: nextStep }))
+  const handleSubmit = async () => {
+    if (submittingRef.current || isSubmitting) return
+    if (stage !== "review") {
+      goToReview()
+      return
+    }
+
+    const nextErrors = validateTransactionDetailsStep(
+      form,
+      constraints,
+      selectedCurrencyCode || "INR",
+      mode,
+    )
+    setErrors(nextErrors)
+    if (Object.keys(nextErrors).length > 0) {
+      setStage("details")
+      focusFirstValidationError(nextErrors)
+      return
+    }
+
+    if (mode === "edit" && !initialTransaction?.transaction_id) {
+      setSubmitError("Could not update transaction: missing transaction id")
+      return
+    }
+
+    setSubmitError("")
+    setIsSubmitting(true)
+    submittingRef.current = true
+
+    try {
+      const payload = buildTransactionMutationPayload(
+        form,
+        mode,
+        initialTransaction,
+        selectedAccount?.currency_code?.trim().toUpperCase() || selectedCurrencyCode,
+      )
+
+      if (mode === "edit") {
+        await api.patch(`/transactions/${initialTransaction!.transaction_id}`, payload)
+      } else {
+        await api.post<ApiSuccess<TransactionListItem>>("/transactions", payload)
+      }
+
+      onCompleted()
+      closeAndReset()
+    } catch (error) {
+      setSubmitError(
+        getInlineErrorMessage(
+          error,
+          mode === "edit" ? "Could not update transaction" : "Could not create transaction",
+        ),
+      )
+    } finally {
+      setIsSubmitting(false)
+      submittingRef.current = false
+    }
   }
 
-  const goToPreviousStep = () => {
-    const currentIndex = STEP_ORDER.indexOf(form.step)
-    const previousStep = STEP_ORDER[Math.max(currentIndex - 1, 0)]
-    setForm((previous) => ({ ...previous, step: previousStep }))
-  }
+  const isSavingsMethodLocked = mode === "edit"
 
-  const reviewSection = (
-    <div className="grid gap-3 rounded-lg border bg-muted/20 p-4 text-sm">
-      <div className="flex items-center justify-between">
-        <span className="text-muted-foreground">Mode</span>
-        <Badge variant="outline" data-slot="badge" className="capitalize text-primary rounded-md border-primary bg-primary/10">
-          {mode}
-        </Badge>
+  const detailsStageContent = (
+    <div className="space-y-4">
+      <div
+        className="grid grid-cols-3 gap-1 rounded-[15px] border border-stroke bg-background-alt p-1"
+        role="group"
+        aria-label="Transaction type"
+      >
+        {(
+          [
+            { value: "expense", label: "Expense" },
+            { value: "income", label: "Income" },
+            { value: "savings", label: "Savings" },
+          ] as const
+        ).map(({ value, label }) => {
+          const isActive = form.type === value
+          return (
+            <button
+              key={value}
+              type="button"
+              disabled={constraints.areCoreFinancialFieldsLocked}
+              aria-pressed={isActive}
+              onClick={() => handleTypeChange(value)}
+              className={cn(
+                "min-h-[40px] rounded-[11px] px-2 text-xs font-bold transition-colors",
+                isActive
+                  ? "bg-raised text-foreground shadow-[0_4px_12px_rgba(0,0,0,0.16),inset_0_1px_rgba(255,255,255,0.12)]"
+                  : "text-muted-foreground hover:text-foreground",
+                constraints.areCoreFinancialFieldsLocked && "cursor-not-allowed opacity-50",
+              )}
+            >
+              {label}
+            </button>
+          )
+        })}
       </div>
-      <div className="flex items-center justify-between">
-        <span className="text-muted-foreground">Type</span>
-        <Badge variant="outline" data-slot="badge" className="capitalize text-primary rounded-md border-primary bg-primary/10">
-          {form.type === "expense" ? "Expense" : form.type === "income" ? "Income" : "Savings"}
-        </Badge>
-      </div>
-      <div className="flex items-center justify-between gap-3">
-        <span className="text-muted-foreground">Amount</span>
-        <span className="font-medium">
-          {form.amountMajor || "—"} {selectedCurrencyCode || ""}
-        </span>
-      </div>
-      <div className="flex items-center justify-between gap-3">
-        <span className="text-muted-foreground">Date & time</span>
-        <span>
-          {form.dateValue || "—"} {form.timeValue || ""}
-        </span>
-      </div>
-      {form.type === "income" && form.countTowardNextMonth && nextMonthLabel ? (
-        <div className="flex items-center justify-between gap-3">
-          <span className="text-muted-foreground">Counts toward</span>
-          <span className="text-right">{nextMonthLabel}</span>
+
+      {constraints.lockReason ? (
+        <div className="flex items-start gap-2 rounded-[12px] border border-stroke bg-chip px-3 py-2 text-[11px] leading-snug text-muted-foreground">
+          <Info className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+          <span>{constraints.lockReason}</span>
         </div>
       ) : null}
-      {isAmortized && amortizationSummary ? (
-        <div className="flex items-center justify-between gap-3">
-          <span className="text-muted-foreground">Spreads over</span>
-          <span className="text-right">
-            {amortizeMonthsCount} months · ~{amortizationSummary.perMonthMajor} {selectedCurrencyCode || ""}/mo (
-            {amortizationSummary.startLabel} – {amortizationSummary.endLabel})
+
+      <div className="v3-amount-hero">
+        <Label
+          htmlFor="tx-amount"
+          className="text-[11px] font-bold text-muted-foreground"
+        >
+          Amount{" "}
+          <span className="font-semibold opacity-80">
+            ({selectedCurrencyCode || "Select account"})
           </span>
-        </div>
-      ) : null}
-      <div className="flex items-center justify-between gap-3">
-        <span className="text-muted-foreground">Category</span>
-        <span className="text-right">{selectedCategory?.name || "—"}</span>
-      </div>
-      <div className="flex items-center justify-between gap-3">
-        <span className="text-muted-foreground">Account</span>
-        <span className="text-right">{selectedAccount?.name || "—"}</span>
-      </div>
-      {form.type === "savings" ? (
-        <>
-          <div className="flex items-center justify-between gap-3">
-            <span className="text-muted-foreground">Saving method</span>
-            <span className="text-right">
-              {form.savingsMode === "transfer" ? "Transfer to another account" : "Allocate on this account"}
+        </Label>
+        <div className="flex w-full items-center justify-center gap-1.5">
+          {selectedCurrencyCode ? (
+            <span className="text-[22px] font-semibold text-soft" aria-hidden>
+              {getCurrencySymbol(selectedCurrencyCode)}
             </span>
-          </div>
-          {form.savingsMode === "transfer" ? (
-            <div className="flex items-center justify-between gap-3">
-              <span className="text-muted-foreground">To account</span>
-              <span className="text-right">
-                {isExternalTransferDestination
-                  ? "External / elsewhere"
-                  : selectedDestinationAccount?.name || "—"}
-              </span>
-            </div>
           ) : null}
-        </>
-      ) : null}
-      <div className="grid gap-1">
-        <span className="text-muted-foreground">Description to save</span>
-        <span className="rounded-md border bg-background px-2 py-1.5 text-xs">
-          {buildDescription(form.payee, form.notes) || "No description"}
+          <Input
+            id="tx-amount"
+            type="text"
+            inputMode="decimal"
+            placeholder="0.00"
+            disabled={constraints.areCoreFinancialFieldsLocked}
+            value={form.amountMajor}
+            onChange={(event) =>
+              setForm((prev) => ({ ...prev, amountMajor: event.target.value }))
+            }
+            aria-invalid={errors.amount ? true : undefined}
+            className={cn(
+              "h-auto min-w-0 max-w-[230px] scroll-mb-28 border-0 bg-transparent p-1 text-center text-[30px] sm:text-[35px] font-extrabold tracking-[-0.045em] text-foreground tabular-nums shadow-none focus-visible:ring-0",
+              constraints.areCoreFinancialFieldsLocked && "opacity-60",
+            )}
+          />
+        </div>
+        <span className="text-[10px] text-muted-foreground">
+          {selectedCurrencyCode
+            ? `${selectedCurrencyCode} · Derived from account currency`
+            : "Account currency applies automatically"}
         </span>
+        {errors.amount ? (
+          <p className="mt-1 text-[11px] font-medium text-type-expense">{errors.amount}</p>
+        ) : null}
       </div>
-    </div>
-  )
 
-  const detailSection = (
-    <div className="grid gap-4">
-      <div className="inline-flex w-full rounded-lg border bg-muted/40 p-1">
-        <button
-          type="button"
-          className={cn(
-            "h-8 flex-1 rounded-md text-sm font-medium transition-colors",
-            form.type === "expense" ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
-          )}
-          onClick={() => handleTypeChange("expense")}
-        >
-          Expense
-        </button>
-        <button
-          type="button"
-          className={cn(
-            "h-8 flex-1 rounded-md text-sm font-medium transition-colors",
-            form.type === "income" ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
-          )}
-          onClick={() => handleTypeChange("income")}
-        >
-          Income
-        </button>
-        <button
-          type="button"
-          className={cn(
-            "h-8 flex-1 rounded-md text-sm font-medium transition-colors",
-            form.type === "savings" ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
-          )}
-          onClick={() => handleTypeChange("savings")}
-        >
-          Savings
-        </button>
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <div className="grid gap-1.5">
+          <Label htmlFor="tx-account" className="text-xs font-semibold text-soft">
+            Account
+          </Label>
+          <Select
+            surface="v4"
+            value={form.accountId || undefined}
+            disabled={constraints.areCoreFinancialFieldsLocked || isLoadingOptions}
+            onValueChange={(value) => {
+              const nextAccount = accountOptions.find(
+                (account) => String(account.account_id) === value,
+              )
+              const nextCurrency = nextAccount?.currency_code?.trim().toUpperCase() || ""
+              setForm((prev) => {
+                const currentDest = accountOptions.find(
+                  (account) => String(account.account_id) === prev.destinationAccountId,
+                )
+                const isDestInvalid =
+                  prev.destinationAccountId === value ||
+                  (prev.destinationAccountId !== "" &&
+                    prev.destinationAccountId !== EXTERNAL_TRANSFER_DESTINATION_VALUE &&
+                    currentDest?.currency_code?.trim().toUpperCase() !== nextCurrency)
+                return {
+                  ...prev,
+                  accountId: value,
+                  destinationAccountId: isDestInvalid
+                    ? EXTERNAL_TRANSFER_DESTINATION_VALUE
+                    : prev.destinationAccountId,
+                }
+              })
+              setErrors((prev) => ({ ...prev, account_id: undefined }))
+            }}
+          >
+            <SelectTrigger
+              id="tx-account"
+              aria-invalid={errors.account_id ? true : undefined}
+              className={cn(
+                errors.account_id && "border-destructive",
+                constraints.areCoreFinancialFieldsLocked && "opacity-60",
+              )}
+            >
+              <SelectValue
+                placeholder={isLoadingOptions ? "Loading accounts…" : "Choose account"}
+              />
+            </SelectTrigger>
+            <SelectContent>
+              {accountOptions.map((account) => (
+                <SelectItem key={account.account_id} value={String(account.account_id)}>
+                  {account.name}
+                  {account.currency_code ? ` (${account.currency_code})` : ""}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          {errors.account_id ? (
+            <p className="text-[11px] text-type-expense">{errors.account_id}</p>
+          ) : null}
+        </div>
+
+        <div className="grid gap-1.5">
+          <Label htmlFor="tx-category" className="text-xs font-semibold text-soft">
+            Category
+          </Label>
+          <Select
+            surface="v4"
+            value={form.categoryId || undefined}
+            disabled={constraints.areCoreFinancialFieldsLocked || isLoadingOptions}
+            onValueChange={(value) => {
+              setForm((prev) => ({ ...prev, categoryId: value }))
+              setErrors((prev) => ({ ...prev, category_id: undefined }))
+            }}
+          >
+            <SelectTrigger
+              id="tx-category"
+              aria-invalid={errors.category_id ? true : undefined}
+              className={cn(
+                errors.category_id && "border-destructive",
+                constraints.areCoreFinancialFieldsLocked && "opacity-60",
+              )}
+            >
+              <SelectValue
+                placeholder={isLoadingOptions ? "Loading categories…" : "Choose category"}
+              />
+            </SelectTrigger>
+            <SelectContent>
+              {groupedCategories.map((group) => (
+                <SelectGroup key={group.key} className="flex flex-col">
+                  <SelectLabel>{group.label}</SelectLabel>
+                  {group.items.map((category) => {
+                    const Icon = resolveCategoryIcon(
+                      category.icon_key,
+                      category.group?.icon_key,
+                    )
+                    return (
+                      <SelectItem
+                        key={category.category_id}
+                        value={String(category.category_id)}
+                      >
+                        <span className="flex items-center gap-2">
+                          {createElement(Icon, {
+                            className: "size-4 text-muted-foreground",
+                            "aria-hidden": true,
+                          })}
+                          <span>{category.name}</span>
+                        </span>
+                      </SelectItem>
+                    )
+                  })}
+                </SelectGroup>
+              ))}
+            </SelectContent>
+          </Select>
+          {errors.category_id ? (
+            <p className="text-[11px] text-type-expense">{errors.category_id}</p>
+          ) : null}
+        </div>
       </div>
 
       <div className="grid gap-1.5">
-        <Label htmlFor="tx-payee">Payee / Merchant</Label>
+        <Label htmlFor="tx-payee" className="text-xs font-semibold text-soft">
+          Transaction title <span className="font-normal text-muted-foreground">(short & searchable)</span>
+        </Label>
         <Input
           id="tx-payee"
           type="text"
-          placeholder="Enter merchant or payee"
+          maxLength={80}
+          placeholder="e.g. Groceries from Zepto"
           value={form.payee}
-          onChange={(event) => setForm((previous) => ({ ...previous, payee: event.target.value }))}
+          onChange={(event) => setForm((prev) => ({ ...prev, payee: event.target.value }))}
+          className="h-11 sm:h-10 scroll-mb-28 rounded-[12px] border-stroke-strong bg-background-alt px-3 text-sm text-foreground"
         />
+        <span className="text-[10px] text-muted-foreground">
+          Keep this short. The detailed item list goes into Purchase notes below.
+        </span>
       </div>
 
-      <div className="grid gap-4">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <div className="grid gap-1.5">
-          <Label htmlFor="tx-amount">Amount</Label>
-          <div className="flex gap-2">
-            <Input
-              id="tx-amount"
-              type="text"
-              inputMode="decimal"
-              placeholder="0.00"
-              value={form.amountMajor}
-              onChange={(event) => setForm((previous) => ({ ...previous, amountMajor: event.target.value }))}
-              aria-invalid={errors.amount ? true : undefined}
-              className="flex-1"
-            />
-            <Select value={selectedCurrencyCode || undefined} disabled>
-              <SelectTrigger className="w-[96px]">
-                <SelectValue placeholder="Curr" />
-              </SelectTrigger>
-              <SelectContent>
-                {selectedCurrencyCode ? (
-                  <SelectItem value={selectedCurrencyCode}>{selectedCurrencyCode}</SelectItem>
-                ) : (
-                  <SelectItem value="none">Select account</SelectItem>
-                )}
-              </SelectContent>
-            </Select>
-          </div>
-          {errors.amount ? <p className="text-destructive text-xs">{errors.amount}</p> : null}
-        </div>
-
-        <div className="grid gap-1.5 sm:grid-cols-2">
-          <div className="grid gap-1.5">
-            <Label htmlFor="tx-date">Date</Label>
-            <Input
-              id="tx-date"
-              type="date"
-              value={form.dateValue}
-              onChange={(event) => setForm((previous) => ({ ...previous, dateValue: event.target.value }))}
-            />
-          </div>
-          <div className="grid gap-1.5">
-            <Label htmlFor="tx-time">Time</Label>
-            <Input
-              id="tx-time"
-              type="time"
-              value={form.timeValue}
-              onChange={(event) => setForm((previous) => ({ ...previous, timeValue: event.target.value }))}
-            />
-          </div>
-        </div>
-      </div>
-
-      {form.type === "income" ? (
-        <div className="flex items-start gap-3 rounded-lg border bg-muted/20 p-4">
-          <Checkbox
-            id="tx-next-month"
-            checked={form.countTowardNextMonth}
-            onCheckedChange={(checked) =>
-              setForm((previous) => ({ ...previous, countTowardNextMonth: checked === true }))
-            }
-            className="mt-0.5"
+          <Label htmlFor="tx-date" className="text-xs font-semibold text-soft">
+            Date
+          </Label>
+          <TransactionsDatePicker
+            id="tx-date"
+            value={form.dateValue}
+            ariaInvalid={Boolean(errors.date)}
+            onChange={(nextDate) => {
+              setForm((prev) => ({ ...prev, dateValue: nextDate }))
+              setErrors((prev) => ({ ...prev, date: undefined }))
+            }}
           />
-          <div className="grid gap-1">
-            <Label htmlFor="tx-next-month" className="font-medium">
-              Count toward next month
-            </Label>
-            <p className="text-muted-foreground text-xs">
-              For month-end pay that belongs to next month&apos;s budget.
-            </p>
-          </div>
+          {errors.date ? (
+            <p className="text-[11px] text-type-expense">{errors.date}</p>
+          ) : null}
         </div>
-      ) : null}
-    </div>
-  )
-
-  const moreDetailsSection = (
-    <div className="grid gap-4">
-      <div className="grid gap-1.5">
-        <Label htmlFor="tx-category">Category</Label>
-        <Select value={form.categoryId || undefined} onValueChange={(value) => setForm((previous) => ({ ...previous, categoryId: value }))}>
-          <SelectTrigger id="tx-category" className={cn(errors.category_id && "border-destructive", "w-full")}>
-            <SelectValue placeholder={isLoadingOptions ? "Loading categories..." : "Select category"} />
-          </SelectTrigger>
-          <SelectContent>
-            {groupedCategories.map((group) => (
-              <SelectGroup key={group.key} className="flex flex-col">
-                <SelectLabel>{group.label}</SelectLabel>
-                {group.items.map((category) => {
-                  const Icon = resolveCategoryIcon(category.icon_key, category.group?.icon_key)
-                  return (
-                    <SelectItem key={category.category_id} value={String(category.category_id)}>
-                      <span className="flex items-center gap-3">
-                        {createElement(Icon, { className: "size-4 text-muted-foreground", "aria-hidden": true })}
-                        <span className="text-wrap text-ellipsis">{category.name}</span>
-                      </span>
-                    </SelectItem>
-                  )
-                })}
-              </SelectGroup>
-            ))}
-          </SelectContent>
-        </Select>
-        {errors.category_id ? <p className="text-destructive text-xs">{errors.category_id}</p> : null}
-      </div>
-
-      <div className="grid gap-1.5">
-        <Label htmlFor="tx-account">Account</Label>
-        <Select
-          value={form.accountId || undefined}
-          onValueChange={(value) =>
-            setForm((previous) => ({
-              ...previous,
-              accountId: value,
-              destinationAccountId:
-                previous.destinationAccountId === value
-                  ? EXTERNAL_TRANSFER_DESTINATION_VALUE
-                  : previous.destinationAccountId,
-            }))
-          }
-        >
-          <SelectTrigger id="tx-account" className={cn(errors.account_id && "border-destructive", "w-full")}>
-            <SelectValue placeholder={isLoadingOptions ? "Loading accounts..." : "Select account"} />
-          </SelectTrigger>
-          <SelectContent>
-            {accountOptions.map((account) => (
-              <SelectItem key={account.account_id} value={String(account.account_id)}>
-                {account.name}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        {errors.account_id ? <p className="text-destructive text-xs">{errors.account_id}</p> : null}
-      </div>
-
-      {form.type === "expense" && mode !== "edit" ? (
-        <div className="grid gap-3 rounded-lg border bg-muted/20 p-4">
-          <div className="grid gap-1.5">
-            <Label htmlFor="tx-amortize-months">Spread over months</Label>
-            <Input
-              id="tx-amortize-months"
-              type="number"
-              min={1}
-              max={24}
-              inputMode="numeric"
-              value={form.amortizeMonths}
-              onChange={(event) => setForm((previous) => ({ ...previous, amortizeMonths: event.target.value }))}
-              className="w-28"
-            />
-            <p className="text-muted-foreground text-xs">
-              Splits this expense evenly across the months for budgeting; the full amount still leaves your account
-              now. Use 1 for no spread.
-            </p>
-            {amortizationSummary ? (
-              <p className="text-muted-foreground text-xs">
-                ~{amortizationSummary.perMonthMajor} {selectedCurrencyCode || ""}/mo · {amortizationSummary.startLabel}{" "}
-                – {amortizationSummary.endLabel}
-              </p>
-            ) : null}
-          </div>
+        <div className="grid gap-1.5">
+          <Label htmlFor="tx-time" className="text-xs font-semibold text-soft">
+            Time
+          </Label>
+          <TransactionsTimePicker
+            id="tx-time"
+            value={form.timeValue}
+            ariaInvalid={Boolean(errors.time)}
+            onChange={(nextTime) => {
+              setForm((prev) => ({ ...prev, timeValue: nextTime }))
+              setErrors((prev) => ({ ...prev, time: undefined }))
+            }}
+          />
+          {errors.time ? (
+            <p className="text-[11px] text-type-expense">{errors.time}</p>
+          ) : null}
         </div>
-      ) : null}
+      </div>
 
       {form.type === "savings" ? (
-        <div className="grid gap-3 rounded-lg border bg-muted/20 p-4">
+        <div className="space-y-3 rounded-[14px] border border-stroke bg-background-alt p-3.5">
           <div className="grid gap-2">
-            <Label>Saving method</Label>
-            <div className="inline-flex w-full rounded-lg border bg-muted/40 p-1">
-              <button
-                type="button"
-                disabled={isTransferLocked}
-                className={cn(
-                  "h-9 flex-1 rounded-md px-2 text-sm font-medium transition-colors",
-                  form.savingsMode === "allocate"
-                    ? "bg-background text-foreground shadow-sm"
-                    : "text-muted-foreground hover:text-foreground",
-                  isTransferLocked && "cursor-not-allowed opacity-60",
-                )}
-                onClick={() =>
-                  setForm((previous) => ({
-                    ...previous,
-                    savingsMode: "allocate",
-                    destinationAccountId: "",
-                  }))
-                }
-              >
-                Allocate on this account
-              </button>
-              <button
-                type="button"
-                disabled={isTransferLocked}
-                className={cn(
-                  "h-9 flex-1 rounded-md px-2 text-sm font-medium transition-colors",
-                  form.savingsMode === "transfer"
-                    ? "bg-background text-foreground shadow-sm"
-                    : "text-muted-foreground hover:text-foreground",
-                  isTransferLocked && "cursor-not-allowed opacity-60",
-                )}
-                onClick={() =>
-                  setForm((previous) => ({
-                    ...previous,
-                    savingsMode: "transfer",
-                    destinationAccountId: EXTERNAL_TRANSFER_DESTINATION_VALUE,
-                  }))
-                }
-              >
-                Transfer to another account
-              </button>
+            <span className="text-xs font-semibold text-soft">Saving method</span>
+            <div
+              className="grid grid-cols-2 gap-1.5 rounded-[13px] border border-stroke-strong bg-surface-solid p-1"
+              role="group"
+              aria-label="Saving method"
+            >
+              {(
+                [
+                  { value: "allocate", label: "Allocate on this account" },
+                  { value: "transfer", label: "Transfer to another account" },
+                ] as const
+              ).map(({ value, label }) => {
+                const isSelected = form.savingsMode === value
+                return (
+                  <button
+                    key={value}
+                    type="button"
+                    disabled={isSavingsMethodLocked}
+                    aria-pressed={isSelected}
+                    onClick={() =>
+                      setForm((prev) => ({
+                        ...prev,
+                        savingsMode: value,
+                        destinationAccountId:
+                          value === "transfer" ? EXTERNAL_TRANSFER_DESTINATION_VALUE : "",
+                      }))
+                    }
+                    className={cn(
+                      "min-h-[40px] rounded-[9px] px-2 py-2 text-[11px] font-semibold leading-tight transition-colors",
+                      isSelected
+                        ? "bg-raised text-foreground shadow-sm"
+                        : "text-muted-foreground hover:text-foreground",
+                      isSavingsMethodLocked && "cursor-not-allowed opacity-55",
+                    )}
+                  >
+                    {label}
+                  </button>
+                )
+              })}
             </div>
-            <p className="text-muted-foreground text-xs">
-              {form.savingsMode === "allocate"
-                ? "Track savings without changing this account balance."
-                : isExternalTransferDestination
-                  ? "Money left this account for an external investment or payee (broker, SIP, another person)."
-                  : "Money moved to one of your other PocketPal accounts."}
+            <p className="text-[11px] leading-snug text-muted-foreground">
+              {isSavingsMethodLocked
+                ? "Saving method cannot be changed when editing. Delete and recreate to convert into a transfer."
+                : form.savingsMode === "allocate"
+                  ? "Tracks savings without changing this account balance."
+                  : isExternalTransferDestination
+                    ? "Records money leaving this account toward an external goal or investment."
+                    : "Moves money between your PocketPal accounts atomically; excluded from income/expense."}
             </p>
           </div>
 
           {form.savingsMode === "transfer" ? (
             <div className="grid gap-1.5">
-              <Label htmlFor="tx-destination-account">To account</Label>
+              <Label htmlFor="tx-destination" className="text-xs font-semibold text-soft">
+                Destination account
+              </Label>
               <Select
+                surface="v4"
                 value={form.destinationAccountId || EXTERNAL_TRANSFER_DESTINATION_VALUE}
-                disabled={isTransferLocked}
-                onValueChange={(value) =>
-                  setForm((previous) => ({ ...previous, destinationAccountId: value }))
-                }
+                disabled={isSavingsMethodLocked}
+                onValueChange={(value) => {
+                  setForm((prev) => ({ ...prev, destinationAccountId: value }))
+                  setErrors((prev) => ({ ...prev, destination_account_id: undefined }))
+                }}
               >
                 <SelectTrigger
-                  id="tx-destination-account"
-                  className={cn(errors.destination_account_id && "border-destructive", "w-full")}
+                  id="tx-destination"
+                  aria-invalid={errors.destination_account_id ? true : undefined}
+                  className={cn(
+                    errors.destination_account_id && "border-destructive",
+                    isSavingsMethodLocked && "opacity-60",
+                  )}
                 >
                   <SelectValue
                     placeholder={
-                      !form.accountId
-                        ? "Select source account first"
-                        : "Select where the money went"
+                      !form.accountId ? "Select source account first" : "Select destination"
                     }
                   />
                 </SelectTrigger>
@@ -803,11 +779,8 @@ export const CreateTransactionModal = ({
                 </SelectContent>
               </Select>
               {errors.destination_account_id ? (
-                <p className="text-destructive text-xs">{errors.destination_account_id}</p>
-              ) : null}
-              {isTransferLocked ? (
-                <p className="text-muted-foreground text-xs">
-                  Transfer destination cannot be changed. Delete and recreate to move funds elsewhere.
+                <p className="text-[11px] text-type-expense">
+                  {errors.destination_account_id}
                 </p>
               ) : null}
             </div>
@@ -815,174 +788,560 @@ export const CreateTransactionModal = ({
         </div>
       ) : null}
 
-      <div className="grid gap-1.5">
-        <Label htmlFor="tx-notes">Notes (optional)</Label>
-        <textarea
-          id="tx-notes"
-          className="min-h-24 rounded-md border border-input bg-transparent px-3 py-2 text-sm shadow-xs outline-none transition-[color,box-shadow] placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
-          placeholder="Add a note..."
-          value={form.notes}
-          onChange={(event) => setForm((previous) => ({ ...previous, notes: event.target.value }))}
-          maxLength={120}
-        />
-        <p className="text-right text-muted-foreground text-xs">{form.notes.length}/120</p>
+      {form.type === "expense" && mode === "edit" && amortizationMeta ? (
+        <div className="rounded-[14px] border border-stroke bg-background-alt px-3.5 py-3 text-[11px] leading-relaxed text-soft">
+          <div className="mb-1 font-bold text-foreground">
+            Spread slice {amortizationMeta.index + 1} of {amortizationMeta.count}
+          </div>
+          Original total:{" "}
+          <span className="font-semibold text-foreground tabular-nums">
+            {formatMinorCurrency(
+              amortizationMeta.total_minor,
+              selectedCurrencyCode || initialTransaction?.currency || "INR",
+            )}
+          </span>{" "}
+          (started {amortizationMeta.start_month}). Spread duration and slice amounts are fixed after creation.
+        </div>
+      ) : null}
+
+      {form.type !== "savings" && !(form.type === "expense" && mode === "edit") ? (
+        <div className="overflow-hidden rounded-[14px] border border-stroke bg-background-alt">
+          <button
+            type="button"
+            onClick={() => setShowBudgetOptions((prev) => !prev)}
+            aria-expanded={showBudgetOptions}
+            className="flex min-h-[44px] w-full items-center justify-between px-3.5 py-2.5 text-left text-xs font-bold text-foreground transition-colors hover:bg-hover"
+          >
+            <span>
+              More options{" "}
+              <span className="font-medium text-muted-foreground">· budget attribution</span>
+            </span>
+            <ChevronDown
+              className={cn(
+                "size-4 text-muted-foreground transition-transform",
+                showBudgetOptions && "rotate-180",
+              )}
+              aria-hidden
+            />
+          </button>
+
+          {showBudgetOptions ? (
+            <div className="border-t border-stroke px-3.5 py-3">
+              {form.type === "expense" ? (
+                <div className="grid gap-1.5">
+                  <Label htmlFor="tx-amortize-months" className="text-xs font-semibold text-soft">
+                    Spread expense over months
+                  </Label>
+                  <Input
+                    id="tx-amortize-months"
+                    type="number"
+                    min={1}
+                    max={24}
+                    step={1}
+                    inputMode="numeric"
+                    value={form.amortizeMonths}
+                    onChange={(event) => {
+                      setForm((prev) => ({ ...prev, amortizeMonths: event.target.value }))
+                      setErrors((prev) => ({ ...prev, amortize_months: undefined }))
+                    }}
+                    aria-invalid={errors.amortize_months ? true : undefined}
+                    className="h-10 w-28 scroll-mb-28 rounded-[11px] border-stroke-strong bg-surface-solid px-3 text-xs text-foreground"
+                  />
+                  {errors.amortize_months ? (
+                    <p className="text-[11px] text-type-expense">{errors.amortize_months}</p>
+                  ) : null}
+                  <p className="text-[11px] leading-snug text-muted-foreground">
+                    Full amount leaves your account now; budget attribution spreads across 1–24 months.
+                  </p>
+                  {amortizationSummary ? (
+                    <p className="text-[11px] font-medium text-soft tabular-nums">
+                      ~{amortizationSummary.perMonthFormatted}/mo · {amortizationSummary.startLabel} –{" "}
+                      {amortizationSummary.endLabel}
+                    </p>
+                  ) : null}
+                </div>
+              ) : null}
+
+              {form.type === "income" ? (
+                <div className="flex items-start gap-3">
+                  <Checkbox
+                    id="tx-next-month"
+                    checked={form.countTowardNextMonth}
+                    disabled={constraints.areCoreFinancialFieldsLocked}
+                    onCheckedChange={(checked) =>
+                      setForm((prev) => ({
+                        ...prev,
+                        countTowardNextMonth: checked === true,
+                      }))
+                    }
+                    className="mt-0.5"
+                  />
+                  <div className="grid gap-1">
+                    <Label htmlFor="tx-next-month" className="text-xs font-semibold text-foreground">
+                      Count toward next month&apos;s budget
+                    </Label>
+                    <p className="text-[11px] leading-snug text-muted-foreground">
+                      Useful for month-end pay credited ahead of next month.
+                      {form.countTowardNextMonth && nextMonthLabel
+                        ? ` Attributed to ${nextMonthLabel}.`
+                        : ""}
+                    </p>
+                  </div>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+
+      <RichNotesEditor
+        id="tx-notes"
+        value={form.notes}
+        disabled={isSubmitting}
+        error={errors.notes}
+        onChange={(nextNotes) => {
+          setForm((prev) => ({ ...prev, notes: nextNotes }))
+          setErrors((prev) => ({ ...prev, notes: undefined }))
+        }}
+      />
+    </div>
+  )
+
+  const resolvedCurrency = selectedCurrencyCode || "INR"
+  const reviewAmountMinor = parseMajorAmountToMinor(form.amountMajor, resolvedCurrency)
+  const reviewFormattedAmount = (() => {
+    if (constraints.areCoreFinancialFieldsLocked && initialTransaction) {
+      return formatMinorCurrency(
+        Number(initialTransaction.amount_minor),
+        initialTransaction.currency || resolvedCurrency,
+      )
+    }
+    if (reviewAmountMinor != null) {
+      return formatMinorCurrency(reviewAmountMinor, resolvedCurrency)
+    }
+    const fallbackMajor = Number(form.amountMajor)
+    if (Number.isFinite(fallbackMajor) && fallbackMajor > 0) {
+      return `${formatMinorToMajorString(Math.round(fallbackMajor * 100), resolvedCurrency)} ${resolvedCurrency}`
+    }
+    return "—"
+  })()
+
+  const reviewStageContent = (
+    <div className="space-y-3.5">
+      <div className="py-3 text-center">
+        <div className="text-[10px] font-bold uppercase tracking-[0.1em] text-muted-foreground">
+          {mode === "edit" ? "Updated entry" : mode === "clone" ? "Cloned entry" : form.type}
+        </div>
+        <div
+          className={cn(
+            "mt-1 text-[34px] sm:text-[36px] font-extrabold tracking-[-0.055em] tabular-nums",
+            TYPE_AMOUNT_CLASSES[form.type],
+          )}
+        >
+          {form.type === "expense"
+            ? `${MINUS_SIGN}${reviewFormattedAmount}`
+            : form.type === "income"
+              ? `+${reviewFormattedAmount}`
+              : reviewFormattedAmount}
+        </div>
+      </div>
+
+      <div className="rounded-[16px] border border-stroke bg-background-alt px-4 py-1">
+        {[
+          {
+            label: "Mode",
+            value:
+              mode === "edit"
+                ? "Update existing"
+                : mode === "clone"
+                  ? "Create clone"
+                  : "Create new",
+          },
+          {
+            label: "Type",
+            value:
+              form.type === "expense"
+                ? "Expense"
+                : form.type === "income"
+                  ? "Income"
+                  : "Savings",
+          },
+          { label: "Account", value: selectedAccount?.name || "—" },
+          ...(form.type === "savings"
+            ? [
+                {
+                  label: "Saving method",
+                  value:
+                    form.savingsMode === "transfer"
+                      ? "Transfer to another account"
+                      : "Allocate on this account",
+                },
+                ...(form.savingsMode === "transfer"
+                  ? [
+                      {
+                        label: "Destination",
+                        value: isExternalTransferDestination
+                          ? "External / elsewhere"
+                          : selectedDestinationAccount?.name || "—",
+                      },
+                    ]
+                  : []),
+              ]
+            : []),
+          { label: "Category", value: selectedCategory?.name || "—" },
+          {
+            label: "Title",
+            value: form.payee.trim() || selectedCategory?.name || "No description",
+          },
+          {
+            label: "Date & time",
+            value: `${form.dateValue || "—"} ${form.timeValue || ""}`.trim(),
+          },
+          ...(form.type === "income" && form.countTowardNextMonth && nextMonthLabel
+            ? [{ label: "Counts toward", value: nextMonthLabel }]
+            : []),
+          ...(isAmortized && amortizationSummary
+            ? [
+                {
+                  label: "Spreads over",
+                  value: `${amortizeMonthsCount} months · ~${amortizationSummary.perMonthFormatted}/mo (${amortizationSummary.startLabel} – ${amortizationSummary.endLabel})`,
+                },
+              ]
+            : []),
+        ].map(({ label, value }) => (
+          <div
+            key={label}
+            className="flex items-start justify-between gap-3 border-b border-stroke py-3 text-xs last:border-b-0"
+          >
+            <span className="text-muted-foreground">{label}</span>
+            <strong className="max-w-[58%] text-right font-semibold text-foreground">
+              {value}
+            </strong>
+          </div>
+        ))}
+      </div>
+
+      {hasNonEmptyNotes(form.notes) ? (
+        <div className="v3-note-preview-card">
+          <div className="mb-2 text-[10px] font-bold uppercase tracking-[0.06em] text-muted-foreground">
+            Purchase notes
+          </div>
+          <RichNotesContent notes={form.notes} />
+        </div>
+      ) : null}
+
+      <div className="v3-outcome-card">
+        <b className="mb-1 block text-xs font-bold text-foreground">
+          {mode === "edit" ? "Effect of saving changes" : "What will happen?"}
+        </b>
+        <p className="text-xs leading-relaxed text-soft">{reviewEffectsText}</p>
       </div>
     </div>
   )
 
-  const handleSubmit = async () => {
-    if (!validateStep("review")) {
-      setForm((previous) => ({ ...previous, step: "review" }))
-      return
-    }
-
-    if (mode === "edit" && !initialTransaction?.transaction_id) {
-      setSubmitError("Could not update transaction: missing transaction id")
-      return
-    }
-
-    const amountMinor = parseMajorAmountToMinor(form.amountMajor)
-    if (amountMinor === null) return
-
-    setSubmitError("")
-    setIsSubmitting(true)
-
-    try {
-      const description = buildDescription(form.payee, form.notes)
-      const timestampIso = buildTimestampIso(form.dateValue, form.timeValue)
-      const source = mode === "edit" ? (initialTransaction?.source ?? "manual") : "manual"
-      const payload = {
-        account_id: Number(form.accountId),
-        category_id: Number(form.categoryId),
-        amount_minor: amountMinor,
-        currency: selectedCurrencyCode || undefined,
-        type: form.type,
-        source,
-        description,
-        accounting_date: buildAccountingDate(form.dateValue, form.type === "income" && form.countTowardNextMonth),
-        ...(isAmortized ? { amortization_months: amortizeMonthsCount } : {}),
-        ...(timestampIso ? { timestamp: timestampIso } : {}),
-        ...(form.type === "savings" && mode !== "edit"
-          ? {
-              savings_mode: form.savingsMode,
-              ...(form.savingsMode === "transfer" && !isExternalTransferDestination
-                ? { destination_account_id: Number(form.destinationAccountId) }
-                : {}),
-            }
-          : {}),
-      }
-
-      if (mode === "edit") {
-        await api.patch(`/transactions/${initialTransaction.transaction_id}`, payload)
-      } else {
-        await api.post<ApiSuccess<TransactionListItem>>("/transactions", payload)
-      }
-
-      onCompleted()
-      handleModalOpenChange(false)
-    } catch (error) {
-      setSubmitError(
-        getInlineErrorMessage(error, mode === "edit" ? "Could not update transaction" : "Could not create transaction"),
-      )
-    } finally {
-      setIsSubmitting(false)
-    }
-  }
-
-  const footer = (
+  const stageHeaderContent = (
     <>
-      <Button type="button" variant="outline" onClick={() => handleModalOpenChange(false)} disabled={isSubmitting}>
-        Cancel
-      </Button>
-
-      <div className="flex items-center gap-2">
+      <div className="flex items-center justify-between gap-3">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <span className="grid size-8 shrink-0 place-items-center rounded-[11px] border border-stroke-strong bg-chip text-v3-accent">
+            {mode === "edit" ? (
+              <Pencil className="size-3.5" aria-hidden />
+            ) : mode === "clone" ? (
+              <Copy className="size-3.5" aria-hidden />
+            ) : (
+              <Plus className="size-4" aria-hidden />
+            )}
+          </span>
+          <div className="min-w-0">
+            <h2 className="truncate text-[17px] font-bold tracking-[-0.03em] text-foreground">
+              {getModalTitle(mode)}
+            </h2>
+            <p className="text-[10px] font-semibold text-muted-foreground">
+              Step {stage === "details" ? "1" : "2"} of 2
+            </p>
+          </div>
+        </div>
         <Button
           type="button"
           variant="outline"
-          onClick={goToPreviousStep}
-          disabled={isSubmitting || form.step === "details"}
-          className="hidden md:inline-flex"
+          size="icon"
+          disabled={isSubmitting}
+          onClick={handleRequestClose}
+          aria-label="Close transaction form"
+          className="size-[34px] shrink-0 rounded-full border-stroke bg-chip text-foreground hover:border-stroke-strong hover:bg-raised"
         >
-          Back
+          <X className="size-4" aria-hidden />
         </Button>
-        {form.step !== "review" ? (
-          <Button type="button" onClick={goToNextStep} disabled={isSubmitting} className="hidden md:inline-flex">
-            Next
-          </Button>
-        ) : null}
-        <Button type="button" onClick={handleSubmit} disabled={isSubmitting} className={cn(form.step !== "review" ? "md:hidden" : "", "md:w-fit w-full")}>
-          {isSubmitting ? (
-            <>
-              <Loader2 className="size-4 animate-spin" aria-hidden />
-              Saving...
-            </>
-          ) : (
-            getSubmitLabel(mode)
+      </div>
+
+      <div className="mt-4 flex items-center gap-2.5">
+        <button
+          type="button"
+          disabled={isSubmitting}
+          onClick={() => stage === "review" && setStage("details")}
+          className={cn(
+            "inline-flex items-center gap-1.5 text-[11px] font-bold transition-colors",
+            stage === "details"
+              ? "text-foreground"
+              : "text-muted-foreground hover:text-foreground",
           )}
-        </Button>
+        >
+          <span
+            className={cn(
+              "grid size-[22px] place-items-center rounded-full border text-[11px]",
+              stage === "details"
+                ? "border-transparent bg-v3-accent text-v3-accent-foreground"
+                : "border-stroke bg-raised text-v3-accent",
+            )}
+          >
+            {stage === "review" ? <Check className="size-3" aria-hidden /> : "1"}
+          </span>
+          Details
+        </button>
+
+        <span className="h-px flex-1 bg-stroke-strong" aria-hidden />
+
+        <button
+          type="button"
+          disabled={isSubmitting}
+          onClick={() => stage === "details" && goToReview()}
+          className={cn(
+            "inline-flex items-center gap-1.5 text-[11px] font-bold transition-colors",
+            stage === "review"
+              ? "text-foreground"
+              : "text-muted-foreground hover:text-foreground",
+          )}
+        >
+          <span
+            className={cn(
+              "grid size-[22px] place-items-center rounded-full border text-[11px]",
+              stage === "review"
+                ? "border-transparent bg-v3-accent text-v3-accent-foreground"
+                : "border-stroke bg-raised text-muted-foreground",
+            )}
+          >
+            2
+          </span>
+          Review
+        </button>
       </div>
     </>
   )
 
-  return (
-    <AppModal
-      open={open}
-      onOpenChange={handleModalOpenChange}
-      title={
-        <span className="inline-flex items-center gap-2 text-base font-semibold">
-          <span className="inline-flex size-6 items-center justify-center rounded-full bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300">
-            <CircleDollarSign className="size-4" aria-hidden />
-          </span>
-          {getModalTitle(mode)}
-        </span>
-      }
-      size="lg"
-      contentClassName="max-h-[92vh] overflow-y-auto"
-      footerClassName="sm:justify-between"
-      footer={footer}
+  const bodySection = (
+    <div
+      ref={scrollContainerRef}
+      className="min-h-0 flex-1 overflow-y-auto px-5 py-4 sm:px-6"
     >
-      <div className="grid gap-4 py-1">
-        {submitError ? (
-          <p className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-destructive text-xs">
-            {submitError}
-          </p>
-        ) : null}
-
-        <div className="md:hidden">
-          <div className="grid gap-4">
-            {detailSection}
-            {moreDetailsSection}
-          </div>
+      {submitError ? (
+        <div
+          role="alert"
+          className="mb-4 rounded-[12px] border border-destructive/30 bg-destructive/10 px-3.5 py-2.5 text-xs text-type-expense"
+        >
+          {submitError}
         </div>
+      ) : null}
 
-        <div className="hidden md:block">
-          <Tabs value={form.step} onValueChange={(value) => setForm((previous) => ({ ...previous, step: value as StepKey }))} orientation="vertical" className="gap-4">
-            <TabsList className="h-fit flex-col items-start justify-start  bg-muted/30 p-1">
-              <TabsTrigger value="details" className={getStepTriggerClassName("details")}>
-                Details
-              </TabsTrigger>
+      {stage === "details" ? detailsStageContent : reviewStageContent}
+    </div>
+  )
 
-              <Separator className={getStepSeparatorClassName("details")} orientation="vertical" />
+  const footerSection = (
+    <div className="flex shrink-0 items-center justify-between gap-2.5 border-t border-stroke bg-surface-solid px-5 py-3.5 pb-[max(1rem,env(safe-area-inset-bottom))] sm:px-6">
+      {stage === "details" ? (
+        <>
+          <Button
+            type="button"
+            variant="outline"
+            onClick={handleRequestClose}
+            disabled={isSubmitting}
+            className="min-h-[44px] rounded-[12px] border-stroke-strong bg-raised px-4 text-xs font-bold text-soft hover:text-foreground"
+          >
+            Cancel
+          </Button>
+          <Button
+            type="button"
+            onClick={goToReview}
+            disabled={isSubmitting}
+            className="v3-cta-primary min-h-[44px] flex-1 rounded-[12px] px-4 text-xs font-bold sm:flex-initial sm:min-w-[148px]"
+          >
+            Review
+            <ArrowUpRight className="size-3.5" aria-hidden />
+          </Button>
+        </>
+      ) : (
+        <>
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => setStage("details")}
+            disabled={isSubmitting}
+            className="min-h-[44px] rounded-[12px] border-stroke-strong bg-raised px-4 text-xs font-bold text-soft hover:text-foreground"
+          >
+            <ChevronLeft className="size-3.5" aria-hidden />
+            Back
+          </Button>
+          <Button
+            type="button"
+            onClick={handleSubmit}
+            disabled={isSubmitting}
+            className="v3-cta-primary min-h-[44px] flex-1 rounded-[12px] px-5 text-xs font-bold sm:flex-initial sm:min-w-[164px]"
+          >
+            {isSubmitting ? (
+              <>
+                <Loader2 className="size-4 animate-spin" aria-hidden />
+                Saving…
+              </>
+            ) : (
+              getSubmitLabel(mode)
+            )}
+          </Button>
+        </>
+      )}
+    </div>
+  )
 
-              <TabsTrigger value="more-details" className={getStepTriggerClassName("more-details")}>
-                More details
-              </TabsTrigger>
+  const discardDialog = (
+    <Dialog open={isConfirmDiscardOpen} onOpenChange={setIsConfirmDiscardOpen}>
+      <DialogContent
+        showCloseButton={false}
+        className="v3-modal-glass z-[60] w-[min(390px,calc(100%-2rem))] rounded-[24px] border border-stroke-strong bg-transparent p-6 text-center text-foreground ring-0 shadow-[0_30px_95px_rgba(0,0,0,0.5)]"
+      >
+        <div className="mx-auto mb-1 grid size-11 place-items-center rounded-[15px] bg-chip text-type-expense">
+          <Trash2 className="size-5" aria-hidden />
+        </div>
+        <DialogHeader className="items-center text-center">
+          <DialogTitle className="text-[18px] font-bold tracking-[-0.03em]">
+            Discard your changes?
+          </DialogTitle>
+          <DialogDescription className="text-xs leading-relaxed text-muted-foreground">
+            You have unsaved edits in this transaction. Keep editing or discard them cleanly.
+          </DialogDescription>
+        </DialogHeader>
+        <DialogFooter className="mx-0 mb-0 flex-row gap-2 border-0 bg-transparent p-0 pt-2">
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => setIsConfirmDiscardOpen(false)}
+            className="min-h-[43px] flex-1 rounded-[12px] border-stroke-strong bg-raised text-xs font-bold"
+          >
+            Keep editing
+          </Button>
+          <Button
+            type="button"
+            variant="destructive"
+            onClick={() => {
+              setIsConfirmDiscardOpen(false)
+              closeAndReset()
+            }}
+            className="min-h-[43px] flex-1 rounded-[12px] text-xs font-bold"
+          >
+            Discard changes
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
 
-              <Separator className={getStepSeparatorClassName("more-details")} orientation="vertical" />
+  if (isMobile) {
+    return (
+      <>
+        <Sheet
+          open={open}
+          onOpenChange={(nextOpen) => {
+            if (!nextOpen) handleRequestClose()
+          }}
+        >
+          <SheetContent
+            side="bottom"
+            showCloseButton={false}
+            onEscapeKeyDown={(event) => {
+              if (isSubmitting || isConfirmDiscardOpen) {
+                event.preventDefault()
+                return
+              }
+              if (isTransactionFormDirty(initialFormSnapshot, form)) {
+                event.preventDefault()
+                setIsConfirmDiscardOpen(true)
+              }
+            }}
+            onInteractOutside={(event) => {
+              if (isSubmitting || isConfirmDiscardOpen) {
+                event.preventDefault()
+                return
+              }
+              if (isTransactionFormDirty(initialFormSnapshot, form)) {
+                event.preventDefault()
+                setIsConfirmDiscardOpen(true)
+              }
+            }}
+            className="v3-filter-drawer flex data-[side=bottom]:h-[91dvh] max-h-[91dvh] w-full !max-w-full flex-col gap-0 rounded-t-[28px] rounded-b-none border-x-0 border-b-0 border-t border-stroke-strong bg-transparent p-0 text-foreground"
+          >
+            <SheetTitle className="sr-only">{getModalTitle(mode)}</SheetTitle>
+            <SheetDescription className="sr-only">
+              Two-stage transaction details and review sheet.
+            </SheetDescription>
 
-              <TabsTrigger value="review" className={getStepTriggerClassName("review")}>
-                Review
-              </TabsTrigger>
-            </TabsList>
-
-            <div className="flex-1">
-              <TabsContent value="details">{detailSection}</TabsContent>
-              <TabsContent value="more-details">{moreDetailsSection}</TabsContent>
-              <TabsContent value="review">{reviewSection}</TabsContent>
+            <div className="shrink-0 border-b border-stroke px-5 pb-3.5 pt-2.5">
+              <div className="mx-auto mb-3 h-1 w-[38px] rounded-full bg-stroke-strong" aria-hidden />
+              {stageHeaderContent}
             </div>
-          </Tabs>
-        </div>
-      </div>
-    </AppModal>
+
+            {bodySection}
+            {footerSection}
+          </SheetContent>
+        </Sheet>
+        {discardDialog}
+      </>
+    )
+  }
+
+  return (
+    <>
+      <Dialog
+        open={open}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen) handleRequestClose()
+        }}
+      >
+        <DialogContent
+          showCloseButton={false}
+          onEscapeKeyDown={(event) => {
+            if (isSubmitting || isConfirmDiscardOpen) {
+              event.preventDefault()
+              return
+            }
+            if (isTransactionFormDirty(initialFormSnapshot, form)) {
+              event.preventDefault()
+              setIsConfirmDiscardOpen(true)
+            }
+          }}
+          onInteractOutside={(event) => {
+            if (isSubmitting || isConfirmDiscardOpen) {
+              event.preventDefault()
+              return
+            }
+            if (isTransactionFormDirty(initialFormSnapshot, form)) {
+              event.preventDefault()
+              setIsConfirmDiscardOpen(true)
+            }
+          }}
+          className="v3-modal-glass flex max-h-[88dvh] w-[calc(100%-2rem)] sm:max-w-[540px] xl:max-w-[560px] flex-col gap-0 overflow-hidden rounded-[28px] border border-stroke-strong bg-transparent p-0 text-foreground shadow-[0_28px_90px_rgba(0,0,0,0.45)] ring-0"
+        >
+          <DialogTitle className="sr-only">{getModalTitle(mode)}</DialogTitle>
+          <DialogDescription className="sr-only">
+            Two-stage transaction details and review modal.
+          </DialogDescription>
+
+          <div className="shrink-0 border-b border-stroke px-6 pb-4 pt-5">
+            {stageHeaderContent}
+          </div>
+
+          {bodySection}
+          {footerSection}
+        </DialogContent>
+      </Dialog>
+      {discardDialog}
+    </>
   )
 }

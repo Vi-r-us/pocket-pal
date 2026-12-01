@@ -6,7 +6,25 @@ export default {
     extend: {
       colors: {
         background: 'var(--background)',
+        'background-alt': 'var(--background-alt)',
         foreground: 'var(--foreground)',
+        surface: {
+          DEFAULT: 'var(--surface)',
+          alt: 'var(--surface-alt)',
+          solid: 'var(--surface-solid)',
+        },
+        raised: 'var(--raised)',
+        soft: 'var(--soft)',
+        chip: 'var(--chip)',
+        stroke: {
+          DEFAULT: 'var(--stroke)',
+          strong: 'var(--stroke-strong)',
+        },
+        'v3-accent': {
+          DEFAULT: 'var(--v3-accent)',
+          deep: 'var(--v3-accent-deep)',
+          foreground: 'var(--v3-on-accent)',
+        },
         card: {
           DEFAULT: 'var(--card)',
           foreground: 'var(--card-foreground)',

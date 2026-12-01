@@ -1,0 +1,24 @@
+---
+trigger: model_decision
+description: Apply when changing PocketPal transactions, accounts, balances, savings, budgets, goals, currencies, dates, or financial database operations.
+---
+
+# PocketPal Financial Integrity
+
+Before changing financial logic:
+
+1. Trace the existing financial data flow.
+2. Identify the affected models, services, API endpoints,
+   frontend components, and calculated values.
+3. Preserve existing sign and balance conventions.
+4. Verify amount precision and rounding requirements.
+5. Check transfers, edits, deletions, and related records.
+6. Check accounting-date and timezone behavior.
+7. Verify that users can only access their own data.
+8. Add tests covering relevant financial invariants.
+9. Check migration compatibility and rollback requirements.
+10. Never execute destructive operations against real
+    financial data without explicit approval.
+
+Do not replace existing financial business logic based on
+assumptions. Explain any unclear invariant before changing it.

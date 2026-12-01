@@ -1,0 +1,30 @@
+# Tasks
+
+## 1. Financial Form Helpers, Edit Constraints, and Unit Tests
+
+- [x] 1.1 Create `frontend/src/features/transactions/utils/transactionForm.ts` implementing `parseDescriptionParts`, `buildDescription`, `getTransactionEditConstraints` (normal, external transfer, internal transfer primary leg, mirror leg, spread expense slice), currency-exponent-aware `parseMajorAmountToMinor` / `formatMinorToMajorString` reusing `getCurrencyMinorExponent`, `validateTransactionDetailsStep`, `buildTransactionMutationPayload` (omitting locked fields from `PATCH` for internal transfers and spread slices while resetting group IDs cleanly on clone), `computeAmortizationPreview`, `buildAccountingDate`, `isNextMonthAttribution`, `describeReviewFinancialEffects`, and `isTransactionFormDirty`; register in `frontend/tsconfig.test.json`, add comprehensive unit tests in `frontend/tests/transactionForm.test.ts`, and verify `npm test` and `npx eslint` pass in `frontend/`.
+- [x] 1.2 Update `frontend/src/features/transactions/utils/presentation.ts` so `formatMinorCurrency` scales using `getCurrencyMinorExponent(currency)` cleanly while keeping 2-decimal currency formatting unchanged; update `frontend/tests/transactionsPresentation.test.ts` covering `0`, `2`, and `3` decimal currencies and verify `npm test` passes.
+
+## 2. Liquid Glass v3 Styling Tokens and Table Row Activation
+
+- [x] 2.1 Add Liquid Glass v3 Phase 3 classes in `frontend/src/index.css` (`.v3-modal-glass`, `.v3-amount-hero`, `.v3-outcome-card`, `.v3-inspector-action`, and `prefers-reduced-transparency` / `prefers-contrast` / `prefers-reduced-motion` fallbacks); verify `npm run build` succeeds in `frontend/`.
+- [x] 2.2 Extend `frontend/src/components/data-table/DataTableBase.tsx` with optional `onRowActivate` and `getRowAriaLabel` props supporting mouse click and `Enter` / `Space` keyboard activation on rows while ignoring clicks inside `button`, `a`, `input`, `label`, `[role="checkbox"]`, and `[role="menuitem"]`; verify `npx eslint src/components/data-table/DataTableBase.tsx` and existing `AccountsPage` / `TransactionsPage` usages compile cleanly (`npm run typecheck`).
+
+## 3. Unified Responsive Transaction Inspector
+
+- [x] 3.1 Create `frontend/src/features/transactions/components/TransactionInspectorDetails.tsx` rendering the Liquid Glass v3 detail anatomy (category icon tile, parsed title & optional plain-text notes card, signed tabular amount, type pill, category, account, date & time, source, budget attribution date, transfer destination & spread details, mirror-leg edit lock notice, and `Duplicate`, `Edit`, `Delete transaction` actions) and refactor `TransactionInspectorPanel.tsx` (iPad sticky split-view inspector) to use it; verify `npx eslint` and `npm run typecheck`.
+- [x] 3.2 Update `frontend/src/features/transactions/components/TransactionDetailSheet.tsx` (using `useMediaQuery("(min-width: 1280px)")`) to render a right-side Liquid Glass drawer (`420px`, `.v3-filter-drawer`) with a `Close` button on Desktop (`>= 1280px`) and a safe-area-padded native bottom sheet (`85dvh`, `Done` + `Edit transaction` footer, `Duplicate` + `Delete`) on iPhone (`< 768px`), plus update `TransactionRowActions.tsx` with optional `isEditDisabled` for mirror transfer legs; verify `npx eslint` and `npm run typecheck`.
+
+## 4. Two-Stage Reusable Transaction Composer and Page Integration
+
+- [x] 4.1 Redesign `frontend/src/features/transactions/components/CreateTransactionModal.tsx` into the unified two-stage (`Stage 1: Details` -> `Stage 2: Review`) reusable modal/sheet supporting `"create"`, `"edit"`, and `"clone"`: centered Liquid Glass `Dialog` (`>= 768px`) and `91dvh` sticky-footer bottom `Sheet` (`< 768px`) with safe-area bottom clearance and keyboard scroll margins; prominent hero amount input with account-derived currency; contextual Expense (`1–24` month spread), Income (`Count toward next month`), and Savings (`Allocate` vs same-currency `Transfer`) options; backend-aligned edit locks & omitted `PATCH` fields; honest backend-grounded Review effects and mode labels (`Save Transaction`, `Save Changes`, `Create Clone`); double-submit guard; and stacked unsaved-changes discard confirmation dialog (`Escape`, backdrop, `Cancel`, `X`); verify `npx eslint` and `npm run typecheck`.
+- [x] 4.2 Export updated inspector/form symbols cleanly in `frontend/src/features/transactions/components/index.ts` and integrate desktop row activation (`onRowActivate` -> `TransactionDetailSheet`), mirror-leg edit guard, and linked transfer/spread deletion warning copy into `frontend/src/pages/TransactionsPage.tsx`; verify `npx eslint`, `npm run typecheck`, `npm test`, and `npm run build` in `frontend/`.
+
+## 5. Verification, Financial Integrity Audit, and Visual Parity QA
+
+- [x] 5.1 Run full `frontend/` checks (`npm run typecheck`, `npm test`, `npm run build`, and targeted `npx eslint`) plus existing `backend/` financial regression tests (`node --test`), and verify via `git diff --name-only` that `backend/`, `MonthPickerField.tsx`, `BudgetsPage.tsx`, and `package.json` remain untouched.
+- [ ] 5.2 Capture and verify headless Chromium CDP screenshots & interactive E2E flows in both **Midnight Emerald** and **Frosted Pearl** against `design/transaction page/pocketpal-liquid-glass-mockup-v3.html` across `375×812`, `390×844`, `430×932`, `768×1024`, `820×1180`, `1024×768`, `1280×800`, `1440×900`, and `1920×1080` (desktop row activation + inspector drawer, iPad split inspector, iPhone detail sheet, two-stage create/edit/clone flows, Expense spread edit lock, Savings internal transfer lock & mirror leg guard, unsaved-changes confirmation on `Escape`/`Cancel`, keyboard focus trap/return, `prefers-reduced-motion` & `prefers-reduced-transparency`, and mobile sticky footer / keyboard reachability). *(Blocked in this turn: Google Chrome `DevToolsActivePort` not active.)*
+
+## Workflow follow-up
+
+- Archive `transactions-ui-v3-inspector-and-forms` via `/openspec-archive-change` after Phase 3 verification and product-owner acceptance.

@@ -6,11 +6,19 @@ import {
   fetchTransaction as fetchTransactionService,
   updateTransaction as updateTransactionService,
   deleteTransaction as deleteTransactionService,
+  previewBulkTransactions as previewBulkTransactionsService,
+  bulkUpdateTransactionCategory as bulkUpdateTransactionCategoryService,
+  bulkDeleteTransactions as bulkDeleteTransactionsService,
+  exportTransactionsCsv as exportTransactionsCsvService,
 } from "../services/transaction.service.js";
 import ApiError from "../utils/ApiError.js";
 import ApiResponse from "../utils/ApiResponse.js";
 import {
+  validateBulkCategory,
+  validateBulkDelete,
+  validateBulkPreview,
   validateCreateTransaction,
+  validateExportTransactions,
   validateFetchTransactions,
   validateTransactionIdQuery,
   validateUpdateTransaction,
@@ -146,4 +154,96 @@ const deleteTransaction = asyncHandler(async (req, res) => {
   return res.status(200).json(new ApiResponse(200, null, "Transaction deleted successfully"));
 });
 
-export { getTransactions, getTransactionSummary, getTransaction, createTransaction, updateTransaction, deleteTransaction };
+const assertJsonBody = (body) => {
+  if (body == null || typeof body !== "object" || Array.isArray(body) || Object.keys(body).length === 0) {
+    throw new ApiError(400, "Request body is required");
+  }
+};
+
+/**
+ * POST /transactions/bulk/preview
+ * Preview affected counts, types, and eligibility for a bulk selection scope.
+ */
+const previewBulkTransactions = asyncHandler(async (req, res) => {
+  const userId = req.user.user_id;
+  assertJsonBody(req.body);
+
+  const { error, value } = validateBulkPreview(req.body);
+  if (error) {
+    const errorMessages = error.details.map((d) => d.message).join(", ");
+    throw new ApiError(400, `Validation error: ${errorMessages}`);
+  }
+
+  const preview = await previewBulkTransactionsService(userId, value);
+  return res.status(200).json(new ApiResponse(200, preview, "Bulk selection preview computed"));
+});
+
+/**
+ * PATCH /transactions/bulk/category
+ * Atomically update category_id across compatible selected transactions.
+ */
+const bulkUpdateCategory = asyncHandler(async (req, res) => {
+  const userId = req.user.user_id;
+  assertJsonBody(req.body);
+
+  const { error, value } = validateBulkCategory(req.body);
+  if (error) {
+    const errorMessages = error.details.map((d) => d.message).join(", ");
+    throw new ApiError(400, `Validation error: ${errorMessages}`);
+  }
+
+  const result = await bulkUpdateTransactionCategoryService(userId, value);
+  return res.status(200).json(new ApiResponse(200, result, "Transaction categories updated successfully"));
+});
+
+/**
+ * POST /transactions/bulk/delete
+ * Atomically soft-delete selected transactions and linked groups with balance reversals.
+ */
+const bulkDeleteTransactions = asyncHandler(async (req, res) => {
+  const userId = req.user.user_id;
+  assertJsonBody(req.body);
+
+  const { error, value } = validateBulkDelete(req.body);
+  if (error) {
+    const errorMessages = error.details.map((d) => d.message).join(", ");
+    throw new ApiError(400, `Validation error: ${errorMessages}`);
+  }
+
+  const result = await bulkDeleteTransactionsService(userId, value);
+  return res.status(200).json(new ApiResponse(200, result, "Selected transactions deleted successfully"));
+});
+
+/**
+ * POST /transactions/export
+ * Export user-owned transactions in the selected scope to CSV.
+ */
+const exportTransactions = asyncHandler(async (req, res) => {
+  const userId = req.user.user_id;
+  assertJsonBody(req.body);
+
+  const { error, value } = validateExportTransactions(req.body);
+  if (error) {
+    const errorMessages = error.details.map((d) => d.message).join(", ");
+    throw new ApiError(400, `Validation error: ${errorMessages}`);
+  }
+
+  const { csv, filename } = await exportTransactionsCsvService(userId, value);
+  res.setHeader("Content-Type", "text/csv; charset=utf-8");
+  res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
+  res.setHeader("Cache-Control", "no-store");
+  return res.status(200).send(csv);
+});
+
+export {
+  getTransactions,
+  getTransactionSummary,
+  getTransaction,
+  createTransaction,
+  updateTransaction,
+  deleteTransaction,
+  previewBulkTransactions,
+  bulkUpdateCategory,
+  bulkDeleteTransactions,
+  exportTransactions,
+};
