@@ -8,28 +8,28 @@ export const BUDGET_CATEGORY_TYPES: BudgetCategoryType[] = [
 
 export const BUDGET_TYPE_PALETTES: Record<BudgetCategoryType, string[]> = {
   expense: [
-    "#7F1D1D",
-    "#991B1B",
-    "#B91C1C",
-    "#DC2626",
-    "#EF4444",
-    "#FCA5A5",
+    "var(--alloc-1)",
+    "var(--alloc-2)",
+    "var(--alloc-3)",
+    "var(--alloc-4)",
+    "var(--alloc-5)",
+    "var(--alloc-6)",
   ],
   income: [
-    "#14532D",
-    "#166534",
-    "#15803D",
-    "#16A34A",
-    "#22C55E",
-    "#86EFAC",
+    "var(--alloc-1)",
+    "var(--alloc-2)",
+    "var(--alloc-3)",
+    "var(--alloc-4)",
+    "var(--alloc-5)",
+    "var(--alloc-6)",
   ],
   savings: [
-    "#312E81",
-    "#3730A3",
-    "#4338CA",
-    "#4F46E5",
-    "#6366F1",
-    "#A5B4FC",
+    "var(--type-savings)",
+    "color-mix(in srgb, var(--type-savings) 82%, white)",
+    "color-mix(in srgb, var(--type-savings) 68%, white)",
+    "color-mix(in srgb, var(--type-savings) 54%, white)",
+    "color-mix(in srgb, var(--type-savings) 40%, white)",
+    "color-mix(in srgb, var(--type-savings) 28%, white)",
   ],
 }
 
@@ -38,15 +38,15 @@ export const BUDGET_BAR_SERIES_COLORS: Record<
   { budget: string; actual: string }
 > = {
   expense: {
-    budget: "#7F1D1D",
-    actual: "#F87171",
+    budget: "var(--muted-foreground)",
+    actual: "var(--trend-positive)",
   },
   income: {
-    budget: "#14532D",
-    actual: "#4ADE80",
+    budget: "var(--muted-foreground)",
+    actual: "var(--type-income)",
   },
   savings: {
-    budget: "#312E81",
-    actual: "#818CF8",
+    budget: "var(--muted-foreground)",
+    actual: "var(--type-savings)",
   },
 }

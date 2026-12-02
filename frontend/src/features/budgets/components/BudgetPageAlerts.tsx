@@ -34,8 +34,8 @@ export const BudgetPageAlerts = ({
               No budgets set for {monthLabel}
             </p>
             <p className="mt-1 text-sm text-muted-foreground">
-              Add category budgets to see tracked totals for budget, spent, and
-              remaining amounts.
+              Any actual expenses and savings recorded in {monthLabel} still
+              appear below. Add category budgets to track planned limits.
             </p>
           </CardContent>
         </Card>

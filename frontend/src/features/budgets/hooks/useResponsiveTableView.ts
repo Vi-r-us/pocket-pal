@@ -1,21 +1,8 @@
-import { useEffect, useState } from "react"
+import { useMediaQuery } from "@/hooks/useMediaQuery"
 
 export const useResponsiveTableView = () => {
-  const [isMobileTableView, setIsMobileTableView] = useState(false)
-  const [isTabletTableView, setIsTabletTableView] = useState(false)
-
-  useEffect(() => {
-    const updateResponsiveTableView = () => {
-      const viewportWidth = window.innerWidth
-      setIsMobileTableView(viewportWidth < 768)
-      setIsTabletTableView(viewportWidth >= 768 && viewportWidth < 1024)
-    }
-    updateResponsiveTableView()
-    window.addEventListener("resize", updateResponsiveTableView)
-    return () => {
-      window.removeEventListener("resize", updateResponsiveTableView)
-    }
-  }, [])
+  const isMobileTableView = useMediaQuery("(max-width: 767px)")
+  const isTabletTableView = useMediaQuery("(min-width: 768px) and (max-width: 1279px)")
 
   return { isMobileTableView, isTabletTableView }
 }

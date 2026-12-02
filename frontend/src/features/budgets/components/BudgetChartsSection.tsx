@@ -1,163 +1,176 @@
-import {
-  CategoryBreakdownChartCard,
-  MultiBarChartCard,
-  type CategoryBreakdownDatum,
-} from "@/components/charts"
-import { GridItem } from "@/components/layout/GridItem"
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
-import { cn } from "@/lib/utils"
+import { CategoryBreakdownChartCard, type CategoryBreakdownDatum } from "@/components/charts"
+import { SegmentedControl, type SegmentedControlOption } from "@/components/ui/segmented-control"
 import type {
+  BudgetAnalyticsData,
   BudgetCategoryType,
+  BudgetChartSortOption,
+  BudgetInsightItem,
+  BudgetPaceMode,
   BudgetVsActualDataPoint,
 } from "../types"
-import { compactAxisFormatter, toCurrency, toMinorNumber } from "../utils"
+import { formatProgressLabel, toCompactCurrency } from "../utils"
+import { BudgetInsightsCard } from "./BudgetInsightsCard"
+import { BudgetSpendingPaceCard } from "./BudgetSpendingPaceCard"
+import { BudgetVsActualCard } from "./BudgetVsActualCard"
+
+const ANALYTICS_TYPE_OPTIONS: ReadonlyArray<
+  SegmentedControlOption<BudgetCategoryType>
+> = [
+  { value: "expense", label: "Expense", ariaLabel: "Expense budget analytics" },
+  { value: "income", label: "Income", ariaLabel: "Income budget analytics" },
+  { value: "savings", label: "Savings", ariaLabel: "Savings budget analytics" },
+]
+
+const ALLOCATION_HEADINGS: Record<BudgetCategoryType, { title: string; center: string }> = {
+  expense: { title: "Budget allocation", center: "Expense plan" },
+  income: { title: "Income target allocation", center: "Income plan" },
+  savings: { title: "Savings target allocation", center: "Savings plan" },
+}
 
 type BudgetChartsSectionProps = {
   monthLabel: string
   currencyCode: string | null
-  effectiveBreakdownType: BudgetCategoryType
-  effectiveBarType: BudgetCategoryType
-  breakdownCountsByType: Record<BudgetCategoryType, number>
+  analyticsType: BudgetCategoryType
+  onAnalyticsTypeChange: (value: BudgetCategoryType) => void
+  paceMode: BudgetPaceMode
+  onPaceModeChange: (value: BudgetPaceMode) => void
+  chartSort: BudgetChartSortOption
+  onChartSortChange: (value: BudgetChartSortOption) => void
+  budgetVsActualRows: BudgetVsActualDataPoint[]
   budgetBreakdownData: CategoryBreakdownDatum[]
   budgetBreakdownPalette: string[]
-  breakdownTypeLabel: string
-  barTypeLabel: string
   hasBudgetBreakdownRows: boolean
-  limitedBudgetVsActualData: {
-    data: BudgetVsActualDataPoint[]
-    topCount: number
-    isTruncated: boolean
-  }
-  barSeriesColors: { budget: string; actual: string }
-  onBreakdownTypeChange: (value: BudgetCategoryType) => void
-  onBarTypeChange: (value: BudgetCategoryType) => void
+  analytics: BudgetAnalyticsData | undefined
+  isAnalyticsLoading: boolean
+  analyticsError: string
+  onRetryAnalytics: () => void
+  onSelectCategoryDetail: (categoryId: number) => void
+  onFilterOthersCategories: () => void
+  onSelectInsight: (insight: BudgetInsightItem) => void
 }
-
-const CategoryTypeToggle = ({
-  value,
-  onChange,
-  counts,
-}: {
-  value: BudgetCategoryType
-  onChange: (value: BudgetCategoryType) => void
-  counts: Record<BudgetCategoryType, number>
-}) => (
-  <ToggleGroup
-    className="gap-2 rounded-lg"
-    type="single"
-    value={value}
-    onValueChange={(next) => {
-      if (next === "expense" || next === "income" || next === "savings") {
-        onChange(next)
-      }
-    }}
-  >
-    {(["expense", "income", "savings"] as const).map((type) => (
-      <ToggleGroupItem
-        key={type}
-        value={type}
-        aria-label={`${type} budgets`}
-        disabled={counts[type] === 0}
-        className={cn(
-          "!rounded-sm gap-2",
-          value === type
-            ? "bg-muted text-foreground"
-            : "bg-transparent text-muted-foreground",
-        )}
-      >
-        {type.charAt(0).toUpperCase() + type.slice(1)}
-      </ToggleGroupItem>
-    ))}
-  </ToggleGroup>
-)
 
 export const BudgetChartsSection = ({
   monthLabel,
   currencyCode,
-  effectiveBreakdownType,
-  effectiveBarType,
-  breakdownCountsByType,
+  analyticsType,
+  onAnalyticsTypeChange,
+  paceMode,
+  onPaceModeChange,
+  chartSort,
+  onChartSortChange,
+  budgetVsActualRows,
   budgetBreakdownData,
   budgetBreakdownPalette,
-  breakdownTypeLabel,
-  barTypeLabel,
   hasBudgetBreakdownRows,
-  limitedBudgetVsActualData,
-  barSeriesColors,
-  onBreakdownTypeChange,
-  onBarTypeChange,
+  analytics,
+  isAnalyticsLoading,
+  analyticsError,
+  onRetryAnalytics,
+  onSelectCategoryDetail,
+  onFilterOthersCategories,
+  onSelectInsight,
 }: BudgetChartsSectionProps) => {
   const formatChartAmount = (value: string | number) =>
-    currencyCode ? toCurrency(value, currencyCode) : "—"
-  const formatCompactAxisAmount = (value: string | number) =>
-    compactAxisFormatter.format(toMinorNumber(value) / 100)
+    currencyCode ? toCompactCurrency(value, currencyCode) : "—"
 
+  const allocationCopy = ALLOCATION_HEADINGS[analyticsType]
   const breakdownFooterNote = hasBudgetBreakdownRows
-    ? `Top 5 ${effectiveBreakdownType} budgets by allocation in ${monthLabel}`
-    : `No ${effectiveBreakdownType} budgets available for ${monthLabel}`
+    ? `Top five ${analyticsType} targets plus smaller categories · ${monthLabel}`
+    : `No ${analyticsType} allocations set for ${monthLabel}`
+
+  const handleBreakdownItemClick = (datum: CategoryBreakdownDatum) => {
+    const othersKey = `${analyticsType}-others`
+    if (datum.key === othersKey) {
+      onFilterOthersCategories()
+      return
+    }
+    const prefix = `${analyticsType}-`
+    if (datum.key.startsWith(prefix)) {
+      const id = Number(datum.key.slice(prefix.length))
+      if (Number.isInteger(id) && id > 0) {
+        onSelectCategoryDetail(id)
+      }
+    }
+  }
 
   return (
-    <>
-      <GridItem span={12} lgSpan={6} fill>
+    <section aria-label="Budget analytics" className="space-y-3.5">
+      <div className="flex flex-col justify-between gap-3 md:flex-row md:items-center">
+        <div className="min-w-0">
+          <h2 className="text-[17px] font-bold tracking-[-0.04em] text-foreground">
+            Understand your plan
+          </h2>
+          <p className="mt-1 text-[11px] text-muted-foreground">
+            Budget use, pacing and category allocation.
+          </p>
+        </div>
+
+        <SegmentedControl
+          value={analyticsType}
+          onValueChange={onAnalyticsTypeChange}
+          options={ANALYTICS_TYPE_OPTIONS}
+          ariaLabel="Analytics category type"
+          className="grid w-full grid-cols-3 md:inline-flex md:w-max md:min-w-[230px]"
+          itemClassName="flex-1 px-2 md:flex-none md:px-3.5"
+        />
+      </div>
+
+      <div className="grid grid-cols-1 items-stretch gap-3.5 md:grid-cols-2 xl:grid-cols-[1.04fr_0.96fr]">
+        <BudgetVsActualCard
+          analyticsType={analyticsType}
+          currencyCode={currencyCode}
+          chartSort={chartSort}
+          onChartSortChange={onChartSortChange}
+          rows={budgetVsActualRows}
+          onSelectCategory={onSelectCategoryDetail}
+        />
+
+        <BudgetSpendingPaceCard
+          monthLabel={monthLabel}
+          currencyCode={analytics?.currency_code ?? currencyCode}
+          analyticsType={analyticsType}
+          paceMode={paceMode}
+          onPaceModeChange={onPaceModeChange}
+          paceSeries={analytics?.pace?.[analyticsType] ?? null}
+          monthStatus={analytics?.month_status ?? "current"}
+          isLoading={isAnalyticsLoading}
+          error={analyticsError}
+          onRetry={onRetryAnalytics}
+        />
+      </div>
+
+      <div className="grid grid-cols-1 items-stretch gap-3.5 md:grid-cols-2 xl:grid-cols-[0.96fr_1.04fr]">
         <CategoryBreakdownChartCard
-          title="Category Budget Allocation"
-          description={`Top 5 ${effectiveBreakdownType} budgets for ${monthLabel}`}
+          title={allocationCopy.title}
+          description="Where your planned money is distributed"
           data={budgetBreakdownData}
-          centerLabel={`${breakdownTypeLabel} Budget`}
-          headerAction={
-            <CategoryTypeToggle
-              value={effectiveBreakdownType}
-              onChange={onBreakdownTypeChange}
-              counts={breakdownCountsByType}
-            />
-          }
+          centerLabel={allocationCopy.center}
           palette={budgetBreakdownPalette}
-          valueFormatter={formatChartAmount}
+          innerRadius={64}
+          outerRadius={88}
+          valueFormatter={(value) => formatChartAmount(value)}
+          percentFormatter={(fraction) => formatProgressLabel(fraction * 100)}
+          onCategoryClick={handleBreakdownItemClick}
           footerNote={
             currencyCode
               ? breakdownFooterNote
-              : "Currency unavailable for this month"
+              : "Set a base currency or add budgets to see allocations."
           }
-          emptyMessage="No category budget data to display for this month"
+          emptyMessage={`No ${analyticsType} allocations yet for ${monthLabel}.`}
+          className="v3-panel rounded-[20px] border-stroke shadow-none"
         />
-      </GridItem>
 
-      <GridItem span={12} lgSpan={6} fill>
-        <MultiBarChartCard
-          title="Budget vs Actual by Category"
-          description={
-            limitedBudgetVsActualData.isTruncated
-              ? `Top ${limitedBudgetVsActualData.topCount} ${effectiveBarType} budgets with Others for ${monthLabel}`
-              : `Planned and spent ${effectiveBarType} budgets for ${monthLabel}`
-          }
-          headerAction={
-            <CategoryTypeToggle
-              value={effectiveBarType}
-              onChange={onBarTypeChange}
-              counts={breakdownCountsByType}
-            />
-          }
-          data={limitedBudgetVsActualData.data}
-          xDataKey="category"
-          mode="grouped"
-          series={[
-            {
-              key: "budget_minor",
-              label: "Budget",
-              colorVar: barSeriesColors.budget,
-            },
-            {
-              key: "actual_minor",
-              label: "Actual",
-              colorVar: barSeriesColors.actual,
-            },
-          ]}
-          yTickFormatter={formatCompactAxisAmount}
-          tooltipValueFormatter={formatChartAmount}
-          emptyMessage={`No ${effectiveBarType} budget data to compare for this month`}
-          ariaLabel={`Budget versus actual spend by ${barTypeLabel} category`}
+        <BudgetInsightsCard
+          monthLabel={monthLabel}
+          currencyCode={analytics?.currency_code ?? currencyCode}
+          insights={analytics?.insights ?? []}
+          comparison={analytics?.comparison ?? null}
+          isLoading={isAnalyticsLoading}
+          error={analyticsError}
+          onRetry={onRetryAnalytics}
+          onSelectInsight={onSelectInsight}
         />
-      </GridItem>
-    </>
+      </div>
+    </section>
   )
 }

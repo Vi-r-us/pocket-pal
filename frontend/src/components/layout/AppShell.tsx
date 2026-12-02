@@ -97,7 +97,7 @@ const pageHeaderContent: Record<string, HeaderContent> = {
   "/budgets": {
     eyebrow: "Monthly limits",
     title: "Budgets",
-    subtitle: "Set monthly limits and monitor category-wise progress.",
+    subtitle: "A little clarity for every monthly decision.",
   },
   "/goals": {
     eyebrow: "Savings milestones",

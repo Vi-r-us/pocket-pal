@@ -1,33 +1,9 @@
 import { Copy } from "lucide-react"
 import { useCallback, useEffect, useMemo, useState } from "react"
+import { useNavigate } from "react-router-dom"
+import { toast } from "sonner"
 import { MonthPickerField } from "@/components/MonthPickerField"
-import {
-  BudgetCategoryTable,
-  BudgetChartsSection,
-  BudgetMetricsGrid,
-  BudgetMetricsLoading,
-  BudgetPageAlerts,
-  CloneBudgetCategoryModal,
-  CloneBudgetPeriodModal,
-  CreateBudgetModal,
-} from "@/features/budgets/components"
-import {
-  buildPeriodClonePayload,
-  fetchBudgetMonthCategoryIds,
-  mapSummaryToCloneRows,
-  putCategoryBudgets,
-} from "@/features/budgets/budgetClone"
-import { useBudgetDerivedData } from "@/features/budgets/hooks/useBudgetDerivedData"
-import { useBudgetSummary } from "@/features/budgets/hooks/useBudgetSummary"
-import { useResponsiveTableView } from "@/features/budgets/hooks/useResponsiveTableView"
-import type {
-  BudgetCategoryFilterType,
-  BudgetCategoryTableRow,
-  BudgetCategoryType,
-  BudgetCloneRow,
-  CloneConflictStrategy,
-} from "@/features/budgets/types"
-import { toCurrency } from "@/features/budgets/utils"
+import { GridItem } from "@/components/layout/GridItem"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -38,11 +14,53 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
-import { usePageHeaderControls } from "@/contexts/PageHeaderControlsContext"
 import {
   APP_HEADER_PRIMARY_ACTION_EVENT,
   type AppHeaderPrimaryActionDetail,
 } from "@/constants/headerActions"
+import { usePageHeaderControls } from "@/contexts/PageHeaderControlsContext"
+import {
+  buildPeriodClonePayload,
+  fetchBudgetMonthCategoryIds,
+  mapSummaryToCloneRows,
+  putCategoryBudgets,
+} from "@/features/budgets/budgetClone"
+import {
+  BudgetCategoryDetailSheet,
+  BudgetCategoryFiltersDrawer,
+  BudgetCategoryTable,
+  BudgetChartsSection,
+  BudgetMetricsGrid,
+  BudgetMetricsLoading,
+  BudgetPageAlerts,
+  CloneBudgetCategoryModal,
+  CloneBudgetPeriodModal,
+  CreateBudgetModal,
+  UnbudgetedSpendingSheet,
+} from "@/features/budgets/components"
+import {
+  useBudgetAnalytics,
+  useBudgetCategoryTransactions,
+  useBudgetUnbudgetedTransactions,
+  useInvalidateBudgetQueries,
+} from "@/features/budgets/hooks/useBudgetAnalytics"
+import { useBudgetDerivedData } from "@/features/budgets/hooks/useBudgetDerivedData"
+import { useBudgetSummary } from "@/features/budgets/hooks/useBudgetSummary"
+import { useResponsiveTableView } from "@/features/budgets/hooks/useResponsiveTableView"
+import type {
+  BudgetActiveFilterChipKey,
+  BudgetCategoryFilterType,
+  BudgetCategoryTableRow,
+  BudgetCategoryType,
+  BudgetChartSortOption,
+  BudgetCloneRow,
+  BudgetHealthFilter,
+  BudgetInsightItem,
+  BudgetPaceMode,
+  BudgetSortOption,
+  CloneConflictStrategy,
+} from "@/features/budgets/types"
+import { toCurrency } from "@/features/budgets/utils"
 import { api } from "@/lib/api"
 import { getInlineErrorMessage } from "@/lib/errors/normalize"
 import {
@@ -54,32 +72,85 @@ import {
 import type { ApiEnvelope } from "@/types/api"
 
 export const BudgetsPage = () => {
+  const navigate = useNavigate()
+  const invalidateBudgetQueries = useInvalidateBudgetQueries()
   const [selectedYyyyMm, setSelectedYyyyMm] = useState(getCurrentYyyyMm)
   const [refreshKey, setRefreshKey] = useState(0)
   const { summary, isLoading, error: metricsError, setError: setMetricsError } =
     useBudgetSummary(selectedYyyyMm, refreshKey)
 
+  const [analyticsType, setAnalyticsType] = useState<BudgetCategoryType>("expense")
+  const [paceMode, setPaceMode] = useState<BudgetPaceMode>("cumulative")
+  const [chartSort, setChartSort] = useState<BudgetChartSortOption>("planned")
+  const [categoryTypeFilter, setCategoryTypeFilter] =
+    useState<BudgetCategoryFilterType>("all")
+  const [healthFilter, setHealthFilter] = useState<BudgetHealthFilter>("all")
+  const [sortBy, setSortBy] = useState<BudgetSortOption>("category")
+  const [searchQuery, setSearchQuery] = useState("")
+  const [tablePage, setTablePage] = useState(1)
+  const [tableLimit, setTableLimit] = useState(8)
+  const [mobileVisibleCount, setMobileVisibleCount] = useState(5)
+  const [selectedCategoryId, setSelectedCategoryId] = useState<number | null>(null)
+
+  const [detailCategoryId, setDetailCategoryId] = useState<number | null>(null)
+  const [isDetailSheetOpen, setIsDetailSheetOpen] = useState(false)
+  const [detailPage, setDetailPage] = useState(1)
+
+  const [isUnbudgetedSheetOpen, setIsUnbudgetedSheetOpen] = useState(false)
+  const [unbudgetedPage, setUnbudgetedPage] = useState(1)
+
+  const analyticsQuery = useBudgetAnalytics(selectedYyyyMm, refreshKey)
+  const analyticsError = analyticsQuery.isError
+    ? getInlineErrorMessage(analyticsQuery.error, "Could not load budget analytics")
+    : ""
+
+  const categoryTxQuery = useBudgetCategoryTransactions({
+    yyyyMm: selectedYyyyMm,
+    categoryId: detailCategoryId,
+    page: detailPage,
+    limit: 10,
+    refreshKey,
+    enabled: isDetailSheetOpen && detailCategoryId != null,
+  })
+  const categoryTxError = categoryTxQuery.isError
+    ? getInlineErrorMessage(categoryTxQuery.error, "Could not load category activity")
+    : ""
+
+  const unbudgetedTxQuery = useBudgetUnbudgetedTransactions({
+    yyyyMm: selectedYyyyMm,
+    page: unbudgetedPage,
+    limit: 10,
+    refreshKey,
+    enabled: isUnbudgetedSheetOpen,
+  })
+  const unbudgetedTxError = unbudgetedTxQuery.isError
+    ? getInlineErrorMessage(
+        unbudgetedTxQuery.error,
+        "Could not load unbudgeted activity",
+      )
+    : ""
+
+  const { isMobileTableView, isTabletTableView } = useResponsiveTableView()
+
+  const [isFilterDrawerOpen, setIsFilterDrawerOpen] = useState(false)
+  const [filterDrawerKey, setFilterDrawerKey] = useState(0)
+
   const [isCreateBudgetModalOpen, setIsCreateBudgetModalOpen] = useState(false)
   const [budgetModalMode, setBudgetModalMode] = useState<"create" | "edit">(
     "create",
   )
+  const [budgetModalType, setBudgetModalType] =
+    useState<BudgetCategoryType>("expense")
   const [budgetModalKey, setBudgetModalKey] = useState(0)
   const [budgetModalInitialRows, setBudgetModalInitialRows] = useState<
     Array<{ category_id: number; amount_minor: number }>
   >([])
-  const [selectedBreakdownType, setSelectedBreakdownType] =
-    useState<BudgetCategoryType>("expense")
-  const [selectedBarType, setSelectedBarType] =
-    useState<BudgetCategoryType>("expense")
-  const [categoryTypeFilter, setCategoryTypeFilter] =
-    useState<BudgetCategoryFilterType>("all")
-  const [tablePage, setTablePage] = useState(1)
-  const [tableLimit, setTableLimit] = useState(10)
-  const { isMobileTableView, isTabletTableView } = useResponsiveTableView()
+
   const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false)
   const [budgetRowPendingDelete, setBudgetRowPendingDelete] =
     useState<BudgetCategoryTableRow | null>(null)
   const [isDeletingBudget, setIsDeletingBudget] = useState(false)
+
   const [isCategoryCloneModalOpen, setIsCategoryCloneModalOpen] =
     useState(false)
   const [isPeriodCloneModalOpen, setIsPeriodCloneModalOpen] = useState(false)
@@ -103,13 +174,16 @@ export const BudgetsPage = () => {
 
   const derived = useBudgetDerivedData({
     summary,
-    selectedBreakdownType,
-    selectedBarType,
+    analyticsType,
+    chartSort,
     categoryTypeFilter,
+    healthFilter,
+    sortBy,
+    searchQuery,
     tablePage,
     tableLimit,
+    mobileVisibleCount,
     isMobileTableView,
-    isTabletTableView,
   })
 
   const budgetsHeaderControls = useMemo(
@@ -117,13 +191,20 @@ export const BudgetsPage = () => {
       toolbar: (
         <MonthPickerField
           id="budgets-month-picker"
-          className="w-full min-w-0 sm:w-[200px]"
+          className="w-full min-w-0 sm:w-[190px]"
           value={sourceMonthValue}
           onChange={(next) => {
             const parsed = inputValueToYyyyMm(next)
             if (parsed === null) return
             setSelectedYyyyMm(parsed)
             setTablePage(1)
+            setMobileVisibleCount(5)
+            setSelectedCategoryId(null)
+            setIsDetailSheetOpen(false)
+            setDetailCategoryId(null)
+            setDetailPage(1)
+            setIsUnbudgetedSheetOpen(false)
+            setUnbudgetedPage(1)
           }}
           aria-label="Select budget month"
         />
@@ -147,6 +228,7 @@ export const BudgetsPage = () => {
       const customEvent = event as CustomEvent<AppHeaderPrimaryActionDetail>
       if (customEvent.detail?.actionKey !== "create-budget") return
       setBudgetModalMode("create")
+      setBudgetModalType(analyticsType)
       setBudgetModalInitialRows([])
       setBudgetModalKey((value) => value + 1)
       setIsCreateBudgetModalOpen(true)
@@ -162,26 +244,98 @@ export const BudgetsPage = () => {
         handleHeaderPrimaryAction,
       )
     }
-  }, [])
+  }, [analyticsType])
 
   const isEmptyMetrics =
     !isLoading && !metricsError && (summary?.summaries.length ?? 0) === 0
 
-  const formatCloneAmount = (minor: number) =>
+  const formatAmount = (minor: number) =>
     derived.currencyCode ? toCurrency(minor, derived.currencyCode) : "—"
+
+  const detailCategoryRow = useMemo(
+    () =>
+      detailCategoryId == null
+        ? null
+        : derived.allCategoryTableRows.find(
+            (row) => row.category_id === detailCategoryId,
+          ) ?? null,
+    [derived.allCategoryTableRows, detailCategoryId],
+  )
+
+  const handleOpenCategoryDetail = useCallback((categoryId: number) => {
+    setSelectedCategoryId(categoryId)
+    setDetailCategoryId(categoryId)
+    setDetailPage(1)
+    setIsUnbudgetedSheetOpen(false)
+    setIsDetailSheetOpen(true)
+  }, [])
+
+  const handleOpenUnbudgetedDetails = useCallback(() => {
+    setIsDetailSheetOpen(false)
+    setUnbudgetedPage(1)
+    setIsUnbudgetedSheetOpen(true)
+  }, [])
+
+  const scrollToCategorySection = useCallback(() => {
+    const target = document.getElementById("budget-categories-section")
+    if (!target || typeof target.scrollIntoView !== "function") return
+    const reduceMotion =
+      typeof window !== "undefined" &&
+      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
+    target.scrollIntoView({
+      behavior: reduceMotion ? "auto" : "smooth",
+      block: "start",
+    })
+  }, [])
+
+  const handleSelectInsight = useCallback(
+    (insight: BudgetInsightItem) => {
+      if (insight.action.kind === "open_unbudgeted") {
+        handleOpenUnbudgetedDetails()
+        return
+      }
+      setCategoryTypeFilter(insight.action.category_type)
+      setHealthFilter(insight.action.health_filter)
+      setSearchQuery("")
+      setTablePage(1)
+      setMobileVisibleCount(5)
+      scrollToCategorySection()
+    },
+    [handleOpenUnbudgetedDetails, scrollToCategorySection],
+  )
+
+  const handleFilterOthersCategories = useCallback(() => {
+    setCategoryTypeFilter(analyticsType)
+    setHealthFilter("all")
+    setSearchQuery("")
+    setTablePage(1)
+    setMobileVisibleCount(5)
+    scrollToCategorySection()
+  }, [analyticsType, scrollToCategorySection])
 
   const handleBudgetModalSuccess = (nextYyyyMm: number) => {
     setSelectedYyyyMm(nextYyyyMm)
     setRefreshKey((value) => value + 1)
+    void invalidateBudgetQueries()
+    toast.success(
+      budgetModalMode === "edit"
+        ? `Budget updated for ${formatYyyyMmLabel(nextYyyyMm)}`
+        : `Budgets saved for ${formatYyyyMmLabel(nextYyyyMm)}`,
+    )
   }
 
   const handleCategoryAction = useCallback(
     (
-      action: "edit" | "reset" | "delete" | "clone",
+      action: "detail" | "edit" | "delete" | "clone",
       row: BudgetCategoryTableRow,
     ) => {
+      if (action === "detail") {
+        handleOpenCategoryDetail(row.category_id)
+        return
+      }
       if (action === "edit") {
         setBudgetModalMode("edit")
+        setBudgetModalType(row.category_type)
         setBudgetModalInitialRows([
           { category_id: row.category_id, amount_minor: row.budget_minor },
         ])
@@ -204,7 +358,7 @@ export const BudgetsPage = () => {
         setIsDeleteDialogOpen(true)
       }
     },
-    [],
+    [handleOpenCategoryDetail],
   )
 
   const handleCloneCategoryBudget = async (targetMonthValue: string) => {
@@ -219,7 +373,12 @@ export const BudgetsPage = () => {
       },
     ])
     setCategoryCloneRow(null)
-    handleBudgetModalSuccess(targetYyyyMm)
+    setSelectedYyyyMm(targetYyyyMm)
+    setRefreshKey((value) => value + 1)
+    void invalidateBudgetQueries()
+    toast.success(
+      `Cloned ${categoryCloneRow.category_name} to ${formatYyyyMmLabel(targetYyyyMm)}`,
+    )
   }
 
   const handleClonePeriodBudgets = async (
@@ -239,7 +398,12 @@ export const BudgetsPage = () => {
     if (categoryBudgets.length === 0) return
 
     await putCategoryBudgets(targetYyyyMm, categoryBudgets)
-    handleBudgetModalSuccess(targetYyyyMm)
+    setSelectedYyyyMm(targetYyyyMm)
+    setRefreshKey((value) => value + 1)
+    void invalidateBudgetQueries()
+    toast.success(
+      `Copied ${categoryBudgets.length} budget${categoryBudgets.length === 1 ? "" : "s"} to ${formatYyyyMmLabel(targetYyyyMm)}`,
+    )
   }
 
   const handleDeleteBudget = async () => {
@@ -250,9 +414,19 @@ export const BudgetsPage = () => {
       await api.delete<ApiEnvelope<unknown>>(
         `/budgets/month/${selectedYyyyMm}/category/${budgetRowPendingDelete.category_id}`,
       )
+      const deletedName = budgetRowPendingDelete.category_name
+      const deletedCategoryId = budgetRowPendingDelete.category_id
       setIsDeleteDialogOpen(false)
       setBudgetRowPendingDelete(null)
+      if (detailCategoryId === deletedCategoryId) {
+        setIsDetailSheetOpen(false)
+        setDetailCategoryId(null)
+      }
       setRefreshKey((value) => value + 1)
+      void invalidateBudgetQueries()
+      toast.success(
+        `Removed ${deletedName} budget. Historical transactions preserved.`,
+      )
     } catch (error) {
       setMetricsError(
         getInlineErrorMessage(error, "Could not delete budget category"),
@@ -262,8 +436,29 @@ export const BudgetsPage = () => {
     }
   }
 
+  const handleRemoveFilterChip = (key: BudgetActiveFilterChipKey) => {
+    if (key === "type") setCategoryTypeFilter("all")
+    if (key === "health") setHealthFilter("all")
+    if (key === "search") setSearchQuery("")
+    setTablePage(1)
+    setMobileVisibleCount(5)
+  }
+
+  const handleResetAllFilters = () => {
+    setCategoryTypeFilter("all")
+    setHealthFilter("all")
+    setSortBy("category")
+    setSearchQuery("")
+    setTablePage(1)
+    setMobileVisibleCount(5)
+  }
+
   if (isLoading) {
-    return <BudgetMetricsLoading />
+    return (
+      <GridItem span={12} fill>
+        <BudgetMetricsLoading />
+      </GridItem>
+    )
   }
 
   return (
@@ -273,10 +468,13 @@ export const BudgetsPage = () => {
         open={isCreateBudgetModalOpen}
         onOpenChange={setIsCreateBudgetModalOpen}
         initialYyyyMm={selectedYyyyMm}
+        currencyCode={derived.currencyCode}
         mode={budgetModalMode}
+        initialType={budgetModalType}
         initialRows={budgetModalInitialRows}
         onSuccess={handleBudgetModalSuccess}
       />
+
       <CloneBudgetCategoryModal
         open={isCategoryCloneModalOpen}
         onOpenChange={(open) => {
@@ -286,18 +484,77 @@ export const BudgetsPage = () => {
         row={categoryCloneRow}
         sourceMonthValue={sourceMonthValue}
         sourceMonthLabel={monthLabel}
-        formatAmount={formatCloneAmount}
+        formatAmount={formatAmount}
         onClone={handleCloneCategoryBudget}
       />
+
       <CloneBudgetPeriodModal
         open={isPeriodCloneModalOpen}
         onOpenChange={setIsPeriodCloneModalOpen}
         sourceMonthValue={sourceMonthValue}
         sourceMonthLabel={monthLabel}
         sourceRows={sourceCloneRows}
-        formatAmount={formatCloneAmount}
+        formatAmount={formatAmount}
         onClone={handleClonePeriodBudgets}
       />
+
+      <BudgetCategoryFiltersDrawer
+        key={filterDrawerKey}
+        open={isFilterDrawerOpen}
+        onOpenChange={setIsFilterDrawerOpen}
+        appliedHealthFilter={healthFilter}
+        appliedSortBy={sortBy}
+        onApply={(nextHealth, nextSort) => {
+          setHealthFilter(nextHealth)
+          setSortBy(nextSort)
+          setTablePage(1)
+          setMobileVisibleCount(5)
+        }}
+      />
+
+      <BudgetCategoryDetailSheet
+        open={isDetailSheetOpen}
+        onOpenChange={(open) => {
+          setIsDetailSheetOpen(open)
+          if (!open) setDetailPage(1)
+        }}
+        yyyyMm={selectedYyyyMm}
+        monthLabel={monthLabel}
+        currencyCode={derived.currencyCode}
+        row={detailCategoryRow}
+        data={categoryTxQuery.data}
+        isLoading={categoryTxQuery.isLoading}
+        error={categoryTxError}
+        page={detailPage}
+        onPageChange={setDetailPage}
+        onRetry={() => {
+          void categoryTxQuery.refetch()
+        }}
+        onAction={handleCategoryAction}
+        onNavigateToTransactions={(url) => navigate(url)}
+      />
+
+      <UnbudgetedSpendingSheet
+        open={isUnbudgetedSheetOpen}
+        onOpenChange={(open) => {
+          setIsUnbudgetedSheetOpen(open)
+          if (!open) setUnbudgetedPage(1)
+        }}
+        yyyyMm={selectedYyyyMm}
+        monthLabel={monthLabel}
+        currencyCode={derived.currencyCode}
+        fallbackTotalMinor={derived.totals.unbudgeted}
+        data={unbudgetedTxQuery.data}
+        isLoading={unbudgetedTxQuery.isLoading}
+        error={unbudgetedTxError}
+        page={unbudgetedPage}
+        onPageChange={setUnbudgetedPage}
+        onRetry={() => {
+          void unbudgetedTxQuery.refetch()
+        }}
+        onNavigateToTransactions={(url) => navigate(url)}
+      />
+
       <AlertDialog
         open={isDeleteDialogOpen}
         onOpenChange={(open) => {
@@ -306,12 +563,24 @@ export const BudgetsPage = () => {
           if (!open) setBudgetRowPendingDelete(null)
         }}
       >
-        <AlertDialogContent>
+        <AlertDialogContent className="v3-modal-glass rounded-[20px] border border-stroke-strong">
           <AlertDialogHeader>
-            <AlertDialogTitle>Delete budget category?</AlertDialogTitle>
+            <AlertDialogTitle>
+              {budgetRowPendingDelete
+                ? `Delete ${budgetRowPendingDelete.category_name} budget?`
+                : "Delete budget category?"}
+            </AlertDialogTitle>
             <AlertDialogDescription>
               {budgetRowPendingDelete
-                ? `This will remove ${budgetRowPendingDelete.category_name} from ${monthLabel} budget.`
+                ? `Delete the ${formatAmount(budgetRowPendingDelete.budget_minor)} target for ${monthLabel}? Historical transactions${
+                    budgetRowPendingDelete.actual_minor > 0
+                      ? ` (${formatAmount(budgetRowPendingDelete.actual_minor)})`
+                      : ""
+                  } and account balances will remain untouched${
+                    budgetRowPendingDelete.category_type === "expense"
+                      ? "; expenses will stay counted under unbudgeted spending"
+                      : ""
+                  }.`
                 : "This action cannot be undone."}
             </AlertDialogDescription>
           </AlertDialogHeader>
@@ -324,7 +593,7 @@ export const BudgetsPage = () => {
               onClick={handleDeleteBudget}
               disabled={isDeletingBudget}
             >
-              {isDeletingBudget ? "Deleting..." : "Delete"}
+              {isDeletingBudget ? "Deleting..." : "Delete budget"}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -336,52 +605,98 @@ export const BudgetsPage = () => {
         isEmptyMetrics={isEmptyMetrics}
       />
 
-      <BudgetMetricsGrid
-        monthLabel={monthLabel}
-        currencyCode={derived.currencyCode}
-        totals={derived.totals}
-      />
+      <GridItem span={12} fill>
+        <BudgetMetricsGrid
+          monthLabel={monthLabel}
+          currencyCode={derived.currencyCode}
+          totals={derived.totals}
+          onOpenUnbudgeted={handleOpenUnbudgetedDetails}
+        />
+      </GridItem>
 
-      <BudgetChartsSection
-        monthLabel={monthLabel}
-        currencyCode={derived.currencyCode}
-        effectiveBreakdownType={derived.effectiveBreakdownType}
-        effectiveBarType={derived.effectiveBarType}
-        breakdownCountsByType={derived.breakdownCountsByType}
-        budgetBreakdownData={derived.budgetBreakdownData}
-        budgetBreakdownPalette={derived.budgetBreakdownPalette}
-        breakdownTypeLabel={derived.breakdownTypeLabel}
-        barTypeLabel={derived.barTypeLabel}
-        hasBudgetBreakdownRows={derived.hasBudgetBreakdownRows}
-        limitedBudgetVsActualData={derived.limitedBudgetVsActualData}
-        barSeriesColors={derived.barSeriesColors}
-        onBreakdownTypeChange={setSelectedBreakdownType}
-        onBarTypeChange={setSelectedBarType}
-      />
+      <GridItem span={12} fill>
+        <div className="flex flex-col gap-5 md:gap-6">
+          <div className="order-2 md:order-1">
+            <BudgetChartsSection
+              monthLabel={monthLabel}
+              currencyCode={derived.currencyCode}
+              analyticsType={analyticsType}
+              onAnalyticsTypeChange={setAnalyticsType}
+              paceMode={paceMode}
+              onPaceModeChange={setPaceMode}
+              chartSort={chartSort}
+              onChartSortChange={setChartSort}
+              budgetVsActualRows={derived.budgetVsActualRows}
+              budgetBreakdownData={derived.budgetBreakdownData}
+              budgetBreakdownPalette={derived.budgetBreakdownPalette}
+              hasBudgetBreakdownRows={derived.hasBudgetBreakdownRows}
+              analytics={analyticsQuery.data}
+              isAnalyticsLoading={analyticsQuery.isLoading}
+              analyticsError={analyticsError}
+              onRetryAnalytics={() => {
+                void analyticsQuery.refetch()
+              }}
+              onSelectCategoryDetail={handleOpenCategoryDetail}
+              onFilterOthersCategories={handleFilterOthersCategories}
+              onSelectInsight={handleSelectInsight}
+            />
+          </div>
 
-      <BudgetCategoryTable
-        currencyCode={derived.currencyCode}
-        categoryTypeFilter={categoryTypeFilter}
-        paginatedRows={derived.paginatedCategoryTableRows}
-        totalFilteredRows={derived.totalFilteredRows}
-        safeTablePage={derived.safeTablePage}
-        tableLimit={tableLimit}
-        tableTotalPages={derived.tableTotalPages}
-        isMobileTableView={isMobileTableView}
-        isTabletTableView={isTabletTableView}
-        onCategoryTypeFilterChange={(value) => {
-          setCategoryTypeFilter(value)
-          setTablePage(1)
-        }}
-        onPageChange={(page) =>
-          setTablePage(Math.min(Math.max(page, 1), derived.tableTotalPages))
-        }
-        onLimitChange={(limit) => {
-          setTableLimit(limit)
-          setTablePage(1)
-        }}
-        onCategoryAction={handleCategoryAction}
-      />
+          <div className="order-1 md:order-2">
+            <BudgetCategoryTable
+              currencyCode={derived.currencyCode}
+              categoryTypeFilter={categoryTypeFilter}
+              searchQuery={searchQuery}
+              sortBy={sortBy}
+              appliedFilterCount={derived.appliedFilterCount}
+              activeFilterChips={derived.activeFilterChips}
+              isFilterDrawerOpen={isFilterDrawerOpen}
+              filteredRows={derived.filteredCategoryTableRows}
+              paginatedRows={derived.paginatedCategoryTableRows}
+              mobileRows={derived.mobileCategoryRows}
+              totalFilteredRows={derived.totalFilteredRows}
+              safeTablePage={derived.safeTablePage}
+              tableLimit={tableLimit}
+              tableTotalPages={derived.tableTotalPages}
+              isMobileTableView={isMobileTableView}
+              isTabletTableView={isTabletTableView}
+              selectedCategoryId={selectedCategoryId}
+              onSelectCategory={setSelectedCategoryId}
+              onCategoryTypeFilterChange={(value) => {
+                setCategoryTypeFilter(value)
+                setTablePage(1)
+                setMobileVisibleCount(5)
+              }}
+              onSearchQueryChange={(value) => {
+                setSearchQuery(value)
+                setTablePage(1)
+                setMobileVisibleCount(5)
+              }}
+              onSortChange={(value) => {
+                setSortBy(value)
+                setTablePage(1)
+              }}
+              onOpenFilters={() => {
+                setFilterDrawerKey((k) => k + 1)
+                setIsFilterDrawerOpen(true)
+              }}
+              onRemoveChip={handleRemoveFilterChip}
+              onResetAllFilters={handleResetAllFilters}
+              onPageChange={(page) =>
+                setTablePage(Math.min(Math.max(page, 1), derived.tableTotalPages))
+              }
+              onLimitChange={(limit) => {
+                setTableLimit(limit)
+                setTablePage(1)
+              }}
+              onShowMoreMobile={() =>
+                setMobileVisibleCount((count) => count + 5)
+              }
+              onCategoryAction={handleCategoryAction}
+            />
+          </div>
+        </div>
+      </GridItem>
     </>
   )
 }

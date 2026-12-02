@@ -1,4 +1,5 @@
-import { type ChangeEvent, createElement, type KeyboardEvent, useCallback, useEffect, useMemo, useState } from "react"
+import { type ChangeEvent, createElement, type KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { useLocation } from "react-router-dom"
 import { useQueryClient } from "@tanstack/react-query"
 import { Loader2, Search, SlidersHorizontal, StickyNote } from "lucide-react"
 import { toast } from "sonner"
@@ -53,6 +54,7 @@ import {
   type ActiveFilterChipKey,
 } from "@/features/transactions/utils/periodAndFilters"
 import { hasNonEmptyNotes } from "@/features/transactions/utils/noteMarkdown"
+import { parseTransactionsUrlFilters } from "@/features/budgets/utils"
 import { buildTransactionQueryParams } from "@/features/transactions/utils/queryParams"
 import {
   getTransactionEditConstraints,
@@ -134,6 +136,16 @@ const mapTransactionRow = (transaction: TransactionListItem): TransactionTableRo
 }
 
 export const TransactionsPage = () => {
+  const location = useLocation()
+  const initialUrlState = useMemo(
+    () => parseTransactionsUrlFilters(location.search),
+    // Initialize URL filters once from navigation entry params
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  )
+  const pendingUrlTransactionIdRef = useRef<number | null>(
+    initialUrlState.initialTransactionId,
+  )
   const queryClient = useQueryClient()
   const isSidebarOpen = useUIStore((state) => state.isSidebarOpen)
   const setMobileTransactionSelectionActive = useUIStore(
@@ -173,7 +185,9 @@ export const TransactionsPage = () => {
   const [limit, setLimit] = useState(10)
   const [searchInput, setSearchInput] = useState("")
   const [searchQuery, setSearchQuery] = useState("")
-  const [appliedFilters, setAppliedFilters] = useState<AdvancedFilterState>(DEFAULT_ADVANCED_FILTERS)
+  const [appliedFilters, setAppliedFilters] = useState<AdvancedFilterState>(
+    () => initialUrlState.initialFilters,
+  )
   const [filterDrawerKey, setFilterDrawerKey] = useState(0)
   const [isFilterSheetOpen, setIsFilterSheetOpen] = useState(false)
   const [filterOptionsError, setFilterOptionsError] = useState("")
@@ -188,7 +202,9 @@ export const TransactionsPage = () => {
   const [summaryError, setSummaryError] = useState("")
   const [errorMessage, setErrorMessage] = useState("")
   const [refreshKey, setRefreshKey] = useState(0)
-  const [period, setPeriod] = useState<TransactionPeriodFilter>(DEFAULT_PERIOD_FILTER)
+  const [period, setPeriod] = useState<TransactionPeriodFilter>(
+    () => initialUrlState.initialPeriod,
+  )
 
   useEffect(() => {
     setMobileTransactionSelectionActive(
@@ -361,6 +377,15 @@ export const TransactionsPage = () => {
         const computedTotalPages = Math.max(payload.totalPages, 1)
         setTotalPages(computedTotalPages)
         setErrorMessage("")
+
+        if (pendingUrlTransactionIdRef.current !== null) {
+          const targetId = pendingUrlTransactionIdRef.current
+          pendingUrlTransactionIdRef.current = null
+          if (nextRows.some((item) => item.transaction_id === targetId)) {
+            setSelectedDetailId(targetId)
+            setIsDetailSheetOpen(true)
+          }
+        }
 
         if (payload.total > 0 && page > computedTotalPages) {
           setPage(computedTotalPages)
