@@ -101,11 +101,21 @@
   /* --- Finance-semantic intent colors --- */
   --trend-positive: #248654;
   --trend-negative: #d35667;
+  --warning: #a16c17;
+  --warning-wash: rgba(180, 122, 24, 0.12);
   --type-income: #248654;
   --type-expense: #d35667;
   --type-savings: #457db3;
   --status-active: #248654;
   --status-inactive: var(--muted-foreground);
+
+  /* --- Budgets v2 allocation ramp (Frosted Pearl) --- */
+  --alloc-1: #26764d;
+  --alloc-2: #388c5b;
+  --alloc-3: #55a974;
+  --alloc-4: #78bc94;
+  --alloc-5: #9ecfac;
+  --alloc-6: #c2e4ce;
 
   /* --- Liquid Glass v4 dock tokens (Frosted Pearl) --- */
   --dock-bg: rgba(245, 250, 247, 0.96);
@@ -213,10 +223,20 @@
   /* --- Finance-semantic intent colors (Midnight Emerald) --- */
   --trend-positive: #87e1af;
   --trend-negative: #ff929c;
+  --warning: #edbf6b;
+  --warning-wash: rgba(237, 191, 107, 0.14);
   --type-income: #87e1af;
   --type-expense: #ff929c;
   --type-savings: #8cb9ff;
   --status-active: #87e1af;
+
+  /* --- Budgets v2 allocation ramp (Midnight Emerald) --- */
+  --alloc-1: #2c8a5a;
+  --alloc-2: #429f6d;
+  --alloc-3: #5bb780;
+  --alloc-4: #7ece9d;
+  --alloc-5: #a1dfb8;
+  --alloc-6: #c1f0d2;
 
   /* --- Liquid Glass v4 dock tokens (Midnight Emerald) --- */
   --dock-bg: rgba(20, 44, 32, 0.96);
@@ -859,6 +879,103 @@
     box-shadow:
       0 26px 76px rgba(0, 0, 0, 0.5),
       inset 0 1px 0 var(--lg-rim);
+  }
+
+  /* --- Budgets v2: Progress tracks, status tags, and over-limit markers --- */
+  .budget-utilization-track {
+    height: 8px;
+    border-radius: 9999px;
+    background: var(--background);
+    border: 1px solid var(--stroke);
+    overflow: hidden;
+  }
+
+  .budget-utilization-fill {
+    height: 100%;
+    border-radius: 9999px;
+    background: var(--trend-positive);
+    max-width: 100%;
+    transition: width var(--motion-standard) var(--ease-standard);
+  }
+
+  .budget-utilization-fill.is-near {
+    background: var(--warning);
+  }
+
+  .budget-utilization-fill.is-over {
+    background: var(--trend-negative);
+  }
+
+  .budget-utilization-fill.is-savings {
+    background: var(--type-savings);
+  }
+
+  .budget-bar-track {
+    position: relative;
+    height: 10px;
+    border-radius: 9999px;
+    background: var(--background-alt);
+    border: 1px solid var(--stroke);
+    overflow: visible;
+  }
+
+  .budget-bar-over-tick {
+    position: absolute;
+    right: -3px;
+    top: -3px;
+    height: 14px;
+    width: 4px;
+    border-radius: 4px;
+    background: var(--trend-negative);
+  }
+
+  .budget-status-tag {
+    display: inline-flex;
+    align-items: center;
+    border-radius: 7px;
+    background: var(--chip);
+    color: var(--soft);
+    font-size: 10px;
+    font-weight: 700;
+    line-height: 1;
+    padding: 5px 8px;
+    white-space: nowrap;
+  }
+
+  .budget-status-tag.is-over {
+    background: color-mix(in srgb, var(--trend-negative) 14%, transparent);
+    color: var(--trend-negative);
+  }
+
+  .budget-status-tag.is-near {
+    background: var(--warning-wash);
+    color: var(--warning);
+  }
+
+  .budget-status-tag.is-met {
+    background: color-mix(in srgb, var(--trend-positive) 14%, transparent);
+    color: var(--trend-positive);
+  }
+
+  .budget-insight-mark {
+    display: grid;
+    place-items: center;
+    flex: 0 0 30px;
+    width: 30px;
+    height: 30px;
+    border-radius: 11px;
+    background: var(--chip);
+    color: var(--trend-positive);
+  }
+
+  .budget-insight-mark.is-warn {
+    background: var(--warning-wash);
+    color: var(--warning);
+  }
+
+  .budget-insight-mark.is-over {
+    background: color-mix(in srgb, var(--trend-negative) 14%, transparent);
+    color: var(--trend-negative);
   }
 
   /* Tier 2: real edge refraction via SVG displacement, Chromium-leaning.

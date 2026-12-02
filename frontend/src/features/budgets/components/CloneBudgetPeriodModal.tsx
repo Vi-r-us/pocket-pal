@@ -106,7 +106,6 @@ export const CloneBudgetPeriodModal = ({
 
   useEffect(() => {
     if (!open || !targetMonth || targetMonth === sourceMonthValue) {
-      setExistingTargetCategoryIds([])
       return
     }
 
@@ -114,20 +113,21 @@ export const CloneBudgetPeriodModal = ({
     if (targetYyyyMm === null) return
 
     let isCurrent = true
-    setIsLoadingTarget(true)
-
-    fetchBudgetMonthCategoryIds(targetYyyyMm)
-      .then((categoryIds) => {
+    const loadExistingTarget = async () => {
+      setIsLoadingTarget(true)
+      try {
+        const categoryIds = await fetchBudgetMonthCategoryIds(targetYyyyMm)
         if (!isCurrent) return
         setExistingTargetCategoryIds(categoryIds)
-      })
-      .catch(() => {
+      } catch {
         if (!isCurrent) return
         setExistingTargetCategoryIds([])
-      })
-      .finally(() => {
+      } finally {
         if (isCurrent) setIsLoadingTarget(false)
-      })
+      }
+    }
+
+    void loadExistingTarget()
 
     return () => {
       isCurrent = false
@@ -182,6 +182,7 @@ export const CloneBudgetPeriodModal = ({
     <AppModal
       open={open}
       onOpenChange={handleOpenChange}
+      contentClassName="v3-modal-glass rounded-[22px] border border-stroke-strong"
       title="Copy month budget"
       description={`Copy all category budgets from ${sourceMonthLabel} to another month.`}
       size="lg"
@@ -339,14 +340,19 @@ export const CloneBudgetPeriodModal = ({
             </Alert>
           ) : null}
 
-          {submitError ? (
-            <Alert variant="destructive">
-              <AlertTriangle aria-hidden />
-              <AlertTitle>Clone failed</AlertTitle>
-              <AlertDescription>{submitError}</AlertDescription>
-            </Alert>
-          ) : null}
-        </div>
+            {submitError ? (
+              <Alert variant="destructive">
+                <AlertTriangle aria-hidden />
+                <AlertTitle>Clone failed</AlertTitle>
+                <AlertDescription>{submitError}</AlertDescription>
+              </Alert>
+            ) : null}
+
+            <p className="text-[11px] leading-relaxed text-muted-foreground">
+              No transactions, actual spending, or account balances are copied. Only planned
+              destination budget targets change.
+            </p>
+          </div>
       )}
     </AppModal>
   )

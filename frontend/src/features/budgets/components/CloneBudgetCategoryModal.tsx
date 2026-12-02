@@ -60,7 +60,6 @@ export const CloneBudgetCategoryModal = ({
 
   useEffect(() => {
     if (!open || !targetMonth || targetMonth === sourceMonthValue) {
-      setExistingTargetCategoryIds([])
       return
     }
 
@@ -68,20 +67,21 @@ export const CloneBudgetCategoryModal = ({
     if (targetYyyyMm === null) return
 
     let isCurrent = true
-    setIsLoadingTarget(true)
-
-    fetchBudgetMonthCategoryIds(targetYyyyMm)
-      .then((categoryIds) => {
+    const loadExistingTarget = async () => {
+      setIsLoadingTarget(true)
+      try {
+        const categoryIds = await fetchBudgetMonthCategoryIds(targetYyyyMm)
         if (!isCurrent) return
         setExistingTargetCategoryIds(categoryIds)
-      })
-      .catch(() => {
+      } catch {
         if (!isCurrent) return
         setExistingTargetCategoryIds([])
-      })
-      .finally(() => {
+      } finally {
         if (isCurrent) setIsLoadingTarget(false)
-      })
+      }
+    }
+
+    void loadExistingTarget()
 
     return () => {
       isCurrent = false
@@ -119,6 +119,7 @@ export const CloneBudgetCategoryModal = ({
     <AppModal
       open={open}
       onOpenChange={handleOpenChange}
+      contentClassName="v3-modal-glass rounded-[22px] border border-stroke-strong"
       title="Clone category budget"
       description={`Copy ${row.category_name} from ${sourceMonthLabel} to another month.`}
       footer={
