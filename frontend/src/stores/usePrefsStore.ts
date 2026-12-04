@@ -1,42 +1,37 @@
-import { create } from 'zustand'
-import { createJSONStorage, persist } from 'zustand/middleware'
+import { create } from "zustand"
+import { createJSONStorage, persist } from "zustand/middleware"
+import type { AccountViewMode } from "@/features/accounts/types"
 
-/**
- * The AppTheme type
- * @param light - The light theme
- * @param dark - The dark theme
- * @param system - The system theme
- */
-export type AppTheme = 'light' | 'dark' | 'system'
+export type AppTheme = "light" | "dark" | "system"
 
-/**
- * The PrefsStore type
- * @param displayCurrency - The display currency
- * @param theme - The theme of the app
- * @param setDisplayCurrency - The function to set the display currency
- * @param setTheme - The function to set the theme
- */
 type PrefsStore = {
   displayCurrency: string
   theme: AppTheme
+  hideAccountBalances: boolean
+  accountViewMode: AccountViewMode
   setDisplayCurrency: (currency: string) => void
   setTheme: (theme: AppTheme) => void
+  setHideAccountBalances: (hidden: boolean) => void
+  toggleHideAccountBalances: () => void
+  setAccountViewMode: (mode: AccountViewMode) => void
 }
 
-/**
- * The usePrefsStore hook
- * @returns The prefs store
- */
 export const usePrefsStore = create<PrefsStore>()(
   persist(
     (set) => ({
-      displayCurrency: 'INR',
-      theme: 'system',
+      displayCurrency: "INR",
+      theme: "system",
+      hideAccountBalances: false,
+      accountViewMode: "cards",
       setDisplayCurrency: (currency) => set({ displayCurrency: currency }),
       setTheme: (theme) => set({ theme }),
+      setHideAccountBalances: (hidden) => set({ hideAccountBalances: hidden }),
+      toggleHideAccountBalances: () =>
+        set((state) => ({ hideAccountBalances: !state.hideAccountBalances })),
+      setAccountViewMode: (mode) => set({ accountViewMode: mode }),
     }),
     {
-      name: 'prefs-store',
+      name: "prefs-store",
       storage: createJSONStorage(() => localStorage),
     },
   ),

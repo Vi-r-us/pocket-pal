@@ -1026,6 +1026,80 @@
       flex: 1 1 0;
     }
   }
+
+  /* --- Accounts v2: Card surface, status pills, and type mark accents --- */
+  .acct-card {
+    border: 1px solid var(--stroke);
+    border-radius: 19px;
+    background:
+      linear-gradient(135deg, rgba(255, 255, 255, 0.04), transparent 60%),
+      var(--background-alt);
+    transition:
+      background-color var(--motion-standard) var(--ease-standard),
+      border-color var(--motion-standard) var(--ease-standard),
+      transform var(--motion-standard) var(--ease-standard);
+  }
+
+  .acct-card:hover {
+    border-color: var(--stroke-strong);
+    background-color: var(--surface-alt);
+    transform: translateY(-2px);
+  }
+
+  .acct-card.is-selected {
+    border-color: color-mix(in srgb, var(--v3-accent) 65%, transparent);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--v3-accent) 14%, transparent);
+  }
+
+  .acct-type-mark {
+    display: grid;
+    place-items: center;
+    border: 1px solid var(--stroke-strong);
+    background: var(--chip);
+    color: var(--v3-accent);
+  }
+
+  .acct-type-mark.is-savings {
+    color: var(--type-savings);
+    background: color-mix(in srgb, var(--type-savings) 12%, var(--chip));
+  }
+
+  .acct-type-mark.is-cash {
+    color: var(--warning);
+    background: color-mix(in srgb, var(--warning) 10%, var(--chip));
+  }
+
+  .acct-type-mark.is-credit_card {
+    color: var(--type-expense);
+    background: color-mix(in srgb, var(--type-expense) 10%, var(--chip));
+  }
+
+  .acct-status-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 4px 8px;
+    border-radius: 8px;
+    border: 1px solid color-mix(in srgb, var(--status-active) 24%, var(--stroke));
+    color: var(--status-active);
+    font-size: 10px;
+    font-weight: 700;
+    line-height: 1;
+    white-space: nowrap;
+  }
+
+  .acct-status-pill::before {
+    content: "";
+    width: 5px;
+    height: 5px;
+    border-radius: 9999px;
+    background: currentColor;
+  }
+
+  .acct-status-pill.is-inactive {
+    color: var(--muted-foreground);
+    border-color: var(--stroke);
+  }
 }
 
 /* Liquid Glass accessibility fallbacks: drop translucency/blur to a near-opaque

@@ -5,19 +5,24 @@ import { Op } from "sequelize";
 import { sequelize } from "../db/sequelize.js";
 import { Account, Currency, Transaction } from "../models/index.js";
 import { computeBalanceFromTransactions } from "../utils/accountBalance.js";
+import { attachCreditCardMetrics, deriveCreditCardMetrics } from "../utils/creditCardMetrics.js";
+import { VALID_CREDIT_CARD_FUNDING_ACCOUNT_TYPES } from "../constants/constants.js";
+import { isRefundTransaction, isRepaymentInflow } from "../utils/creditCardTransaction.js";
+import { isPrimarySavingsContribution } from "../utils/savingsTransaction.js";
 import { createLog } from "./log.service.js";
+import { fetchCreditCardBillingState } from "./creditCardBilling.service.js";
 import getState from "../utils/logUtils.js";
 
 const currencyInclude = { model: Currency, as: "currency", attributes: ["code", "name", "symbol", "minor_unit"] };
 
 /**
- * Fetches accounts for a user. Optional filters + pagination: type, is_active, q, page, limit, sort_by, sort_order.
+ * Fetches accounts for a user. Optional filters + pagination: type, is_active, include_in_net_worth, q, page, limit, sort_by, sort_order.
  * @param {number} userId
- * @param {Object} params - { type?, is_active?, q?, page?, limit?, sort_by?, sort_order? }
+ * @param {Object} params - { type?, is_active?, include_in_net_worth?, q?, page?, limit?, sort_by?, sort_order? }
  */
 const fetchAccounts = async (userId, params = {}) => {
-  const { type, is_active, q, page, limit, sort_by, sort_order } = params || {};
-  logger.info({ userId, type, is_active, q, page, limit, sort_by, sort_order }, "fetchAccounts called");
+  const { type, is_active, include_in_net_worth, q, page, limit, sort_by, sort_order } = params || {};
+  logger.info({ userId, type, is_active, include_in_net_worth, q, page, limit, sort_by, sort_order }, "fetchAccounts called");
 
   if (userId === undefined || userId === null || userId === "") {
     throw new ApiError(400, "User ID is required");
@@ -30,6 +35,9 @@ const fetchAccounts = async (userId, params = {}) => {
     }
     if (is_active !== undefined && is_active !== null) {
       whereClause.is_active = is_active;
+    }
+    if (include_in_net_worth !== undefined && include_in_net_worth !== null) {
+      whereClause.include_in_net_worth = include_in_net_worth;
     }
     if (q && q.trim()) {
       const query = `%${q.trim()}%`;
@@ -61,7 +69,7 @@ const fetchAccounts = async (userId, params = {}) => {
         ],
       });
       logger.info({ userId, count: accounts.length }, "Fetched accounts (non-paginated)");
-      return accounts;
+      return accounts.map(attachCreditCardMetrics);
     }
 
     const normalizedPage = Math.max(Number(page) || 1, 1);
@@ -85,7 +93,7 @@ const fetchAccounts = async (userId, params = {}) => {
     const totalPages = count > 0 ? Math.ceil(count / normalizedLimit) : 0;
     logger.info({ userId, count: rows.length, total: count }, "Fetched accounts (paginated)");
     return {
-      items: rows,
+      items: (rows || []).map(attachCreditCardMetrics),
       page: normalizedPage,
       limit: normalizedLimit,
       total: count,
@@ -120,7 +128,7 @@ const fetchAccount = async (userId, accountId) => {
       throw new ApiError(404, "Account not found");
     }
 
-    return account;
+    return attachCreditCardMetrics(account);
   } catch (error) {
     if (error instanceof ApiError) throw error;
     throw handleServerError(error, "Error fetching account", 500);
@@ -187,7 +195,7 @@ const createAccount = async (userId, data) => {
       new_value: newAccount.get({ plain: true }),
     });
 
-    return newAccount;
+    return attachCreditCardMetrics(newAccount);
   } catch (error) {
     if (error instanceof ApiError) throw error;
     throw handleServerError(error, "Error creating account", 500);
@@ -257,7 +265,7 @@ const updateAccount = async (userId, accountId, updateData) => {
       field_name: Object.keys(normalizedUpdateData).join(", "),
     });
 
-    return account;
+    return attachCreditCardMetrics(account);
   } catch (error) {
     if (error instanceof ApiError) throw error;
     throw handleServerError(error, "Error updating account", 500);
@@ -428,9 +436,106 @@ const reconcileAllAccountBalances = async (userId) => {
   }
 };
 
+const fetchCreditCardSummary = async (userId, accountId) => {
+  logger.info({ userId, accountId }, "fetchCreditCardSummary called");
+
+  if (userId === undefined || userId === null || userId === "") {
+    throw new ApiError(400, "User ID is required");
+  }
+  if (accountId === undefined || accountId === null || accountId === "") {
+    throw new ApiError(400, "Account ID is required");
+  }
+
+  try {
+    const card = await Account.findOne({
+      where: { account_id: accountId, user_id: userId },
+      include: [currencyInclude],
+    });
+
+    if (!card) {
+      throw new ApiError(404, "Account not found");
+    }
+    if (String(card.type || "").toLowerCase() !== "credit_card") {
+      throw new ApiError(400, "Account is not a credit card");
+    }
+
+    const derivedMetrics = deriveCreditCardMetrics(card);
+    const attachedCard = attachCreditCardMetrics(card);
+
+    const fundingAccounts = await Account.findAll({
+      where: {
+        user_id: userId,
+        is_active: true,
+        type: { [Op.in]: VALID_CREDIT_CARD_FUNDING_ACCOUNT_TYPES },
+        currency_code: card.currency_code,
+        account_id: { [Op.ne]: card.account_id },
+      },
+      include: [currencyInclude],
+      order: [
+        ["display_order", "ASC"],
+        ["name", "ASC"],
+      ],
+    });
+
+    const cardTransactions = await Transaction.findAll({
+      where: { user_id: userId, account_id: card.account_id },
+      attributes: ["transaction_id", "type", "amount_minor", "timestamp", "accounting_date", "metadata", "deleted_at"],
+      raw: true,
+    });
+
+    let purchasesCount = 0;
+    let purchasesMinor = 0;
+    let refundsCount = 0;
+    let refundsMinor = 0;
+    let repaymentsCount = 0;
+    let repaymentsMinor = 0;
+
+    for (const tx of cardTransactions || []) {
+      const txType = String(tx.type || "").toLowerCase();
+      const amountMinor = Number(tx.amount_minor) || 0;
+      if (txType === "expense" || txType === "withdrawal") {
+        purchasesCount += 1;
+        purchasesMinor += amountMinor;
+      } else if (isRefundTransaction(tx)) {
+        refundsCount += 1;
+        refundsMinor += amountMinor;
+      } else if (isRepaymentInflow(tx) || (txType === "savings" && !isPrimarySavingsContribution(tx))) {
+        repaymentsCount += 1;
+        repaymentsMinor += amountMinor;
+      }
+    }
+
+    const billingState = await fetchCreditCardBillingState(userId, attachedCard, { cardTransactions });
+
+    return {
+      card: attachedCard,
+      derived_metrics: derivedMetrics,
+      funding_accounts: fundingAccounts || [],
+      summary: {
+        purchases_count: purchasesCount,
+        purchases_minor: purchasesMinor,
+        refunds_count: refundsCount,
+        refunds_minor: refundsMinor,
+        repayments_count: repaymentsCount,
+        repayments_minor: repaymentsMinor,
+        total_activity_count: (cardTransactions || []).length,
+      },
+      billing_summary: billingState.billingSummary,
+      latest_statement: billingState.billingSummary.latest_statement,
+      unpaid_statements: billingState.billingSummary.unpaid_statements,
+      upcoming_due: billingState.billingSummary.upcoming_due,
+      insights: billingState.insights,
+    };
+  } catch (error) {
+    if (error instanceof ApiError) throw error;
+    throw handleServerError(error, "Error fetching credit card summary", 500);
+  }
+};
+
 export {
   fetchAccounts,
   fetchAccount,
+  fetchCreditCardSummary,
   createAccount,
   updateAccount,
   deleteAccount,

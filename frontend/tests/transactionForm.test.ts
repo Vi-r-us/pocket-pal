@@ -11,9 +11,11 @@ import {
   getTransactionEditConstraints,
   getTransferAccountRelationLabel,
   hasLinkedDeletionEffects,
+  isAllowedDecimalAmountKey,
   isNextMonthAttribution,
   isTransactionFormDirty,
   parseMajorAmountToMinor,
+  sanitizeDecimalAmountInput,
   validateTransactionDetailsStep,
 } from "../src/features/transactions/utils/transactionForm"
 import type {
@@ -455,5 +457,36 @@ describe("isTransactionFormDirty", () => {
     assert.equal(isTransactionFormDirty(base, makeForm({ notes: "**Milk**" })), false)
     assert.equal(isTransactionFormDirty(base, makeForm({ payee: "Different" })), true)
     assert.equal(isTransactionFormDirty(base, makeForm({ notes: "**Milk** and Bread" })), true)
+  })
+})
+
+describe("tx-amount decimal input sanitization and keystroke guard", () => {
+  it("sanitizes pasted/typed values to numeric digits and single currency-aware decimal point", () => {
+    assert.equal(sanitizeDecimalAmountInput("", "INR"), "")
+    assert.equal(sanitizeDecimalAmountInput("1234", "INR"), "1234")
+    assert.equal(sanitizeDecimalAmountInput("123.45", "INR"), "123.45")
+    assert.equal(sanitizeDecimalAmountInput("123.456", "INR"), "123.45")
+    assert.equal(sanitizeDecimalAmountInput("12.34.56", "INR"), "12.34")
+    assert.equal(sanitizeDecimalAmountInput(".5", "USD"), "0.5")
+    assert.equal(sanitizeDecimalAmountInput(".", "USD"), "0.")
+    assert.equal(sanitizeDecimalAmountInput("12e5+-abc", "INR"), "125")
+    assert.equal(sanitizeDecimalAmountInput("$1,234.50", "USD"), "1234.50")
+    assert.equal(sanitizeDecimalAmountInput("1250.99", "JPY"), "125099")
+    assert.equal(sanitizeDecimalAmountInput("12.3456", "KWD"), "12.345")
+  })
+
+  it("permits digits, decimal point for decimal currencies, navigation, and modifier shortcuts while blocking letters/signs", () => {
+    assert.equal(isAllowedDecimalAmountKey("5", { currency: "INR" }), true)
+    assert.equal(isAllowedDecimalAmountKey(".", { currency: "INR" }), true)
+    assert.equal(isAllowedDecimalAmountKey(".", { currency: "JPY" }), false)
+    assert.equal(isAllowedDecimalAmountKey("Backspace", { currency: "INR" }), true)
+    assert.equal(isAllowedDecimalAmountKey("ArrowLeft", { currency: "INR" }), true)
+    assert.equal(isAllowedDecimalAmountKey("v", { ctrlKey: true, currency: "INR" }), true)
+    assert.equal(isAllowedDecimalAmountKey("e", { currency: "INR" }), false)
+    assert.equal(isAllowedDecimalAmountKey("E", { currency: "INR" }), false)
+    assert.equal(isAllowedDecimalAmountKey("+", { currency: "INR" }), false)
+    assert.equal(isAllowedDecimalAmountKey("-", { currency: "INR" }), false)
+    assert.equal(isAllowedDecimalAmountKey("a", { currency: "INR" }), false)
+    assert.equal(isAllowedDecimalAmountKey(",", { currency: "INR" }), false)
   })
 })

@@ -67,6 +67,58 @@ const MAX_SAFE_MAJOR_VALUE = 1_000_000_000
 // Currency minor/major conversion helpers
 // ---------------------------------------------------------------------------
 
+export const sanitizeDecimalAmountInput = (
+  rawValue: string,
+  currency = "INR",
+): string => {
+  const maxDecimals = getCurrencyMinorExponent(currency)
+  const digitsAndDots = rawValue.replace(/[^0-9.]/g, "")
+  if (maxDecimals === 0) {
+    return digitsAndDots.replace(/\./g, "")
+  }
+
+  const firstDotIndex = digitsAndDots.indexOf(".")
+  if (firstDotIndex === -1) {
+    return digitsAndDots
+  }
+
+  const integerPart = digitsAndDots.slice(0, firstDotIndex)
+  const fractionalPart = digitsAndDots
+    .slice(firstDotIndex + 1)
+    .replace(/\./g, "")
+    .slice(0, maxDecimals)
+
+  return `${integerPart || "0"}.${fractionalPart}`
+}
+
+const ALLOWED_DECIMAL_NAVIGATION_KEYS = new Set([
+  "Backspace",
+  "Delete",
+  "Tab",
+  "Escape",
+  "Enter",
+  "ArrowLeft",
+  "ArrowRight",
+  "ArrowUp",
+  "ArrowDown",
+  "Home",
+  "End",
+])
+
+export const isAllowedDecimalAmountKey = (
+  key: string,
+  options: { ctrlKey?: boolean; metaKey?: boolean; altKey?: boolean; currency?: string } = {},
+): boolean => {
+  if (options.ctrlKey || options.metaKey || options.altKey) return true
+  if (ALLOWED_DECIMAL_NAVIGATION_KEYS.has(key)) return true
+  if (key.length > 1) return true
+  if (/^[0-9]$/.test(key)) return true
+  if (key === ".") {
+    return getCurrencyMinorExponent(options.currency || "INR") > 0
+  }
+  return false
+}
+
 export const parseMajorAmountToMinor = (
   rawAmount: string,
   currency = "INR",
@@ -100,15 +152,21 @@ export const getTransactionEditConstraints = (
   const hasMetadata =
     metadata != null && typeof metadata === "object" && !Array.isArray(metadata)
 
-  const isMirrorLeg = hasMetadata && metadata.transfer_leg === "mirror"
+  const isRepaymentLeg =
+    transaction.type === "transfer" ||
+    (hasMetadata && metadata.transfer_kind === "credit_card_repayment")
+
+  const isMirrorLeg = !isRepaymentLeg && hasMetadata && metadata.transfer_leg === "mirror"
 
   const isInternalTransfer =
-    !isMirrorLeg &&
-    hasMetadata &&
-    metadata.savings_mode === "transfer" &&
-    metadata.destination_account_id != null
+    isRepaymentLeg ||
+    (!isMirrorLeg &&
+      hasMetadata &&
+      metadata.savings_mode === "transfer" &&
+      metadata.destination_account_id != null)
 
   const isExternalTransfer =
+    !isRepaymentLeg &&
     !isMirrorLeg &&
     !isInternalTransfer &&
     hasMetadata &&
@@ -119,10 +177,13 @@ export const getTransactionEditConstraints = (
   const isAmortizedSlice = amortizationMeta != null
 
   const areCoreFinancialFieldsLocked =
-    isMirrorLeg || isInternalTransfer || isAmortizedSlice
+    isMirrorLeg || isInternalTransfer || isAmortizedSlice || isRepaymentLeg
 
   let lockReason: string | null = null
-  if (isMirrorLeg) {
+  if (isRepaymentLeg) {
+    lockReason =
+      "Amount, type, account, and category cannot be changed on a credit-card repayment. Delete the repayment to reverse both accounts safely."
+  } else if (isMirrorLeg) {
     lockReason =
       "This is the mirror leg of an internal transfer. Edit the primary transaction instead."
   } else if (isInternalTransfer) {
@@ -147,13 +208,13 @@ export const hasLinkedDeletionEffects = (
   transaction: TransactionListItem | null | undefined,
 ): boolean => {
   if (!transaction) return false
+  if (transaction.type === "transfer") return true
   const metadata = transaction.metadata
   if (metadata && typeof metadata === "object" && !Array.isArray(metadata)) {
     if (
-      metadata.savings_mode === "transfer" &&
-      (metadata.transfer_leg === "mirror" ||
-        metadata.destination_account_id != null ||
-        metadata.transfer_group_id != null)
+      metadata.transfer_group_id != null ||
+      (metadata.savings_mode === "transfer" &&
+        (metadata.transfer_leg === "mirror" || metadata.destination_account_id != null))
     ) {
       return true
     }
@@ -167,6 +228,26 @@ export const getTransferAccountRelationLabel = (
 ): { label: string; value: string } | null => {
   const metadata = transaction.metadata
   if (!metadata || typeof metadata !== "object" || Array.isArray(metadata)) return null
+  if (transaction.type === "transfer" || metadata.transfer_kind === "credit_card_repayment") {
+    const isInflow =
+      metadata.transfer_role === "repayment_inflow" || metadata.transfer_leg === "mirror"
+    if (isInflow) {
+      const src = accountOptions.find(
+        (a) => Number(a.account_id) === Number(metadata.source_account_id),
+      )
+      return {
+        label: "Paid from",
+        value: src?.name || (metadata.source_account_id != null ? `Account #${String(metadata.source_account_id)}` : "Funding account"),
+      }
+    }
+    const dst = accountOptions.find(
+      (a) => Number(a.account_id) === Number(metadata.destination_account_id),
+    )
+    return {
+      label: "Card settled",
+      value: dst?.name || (metadata.destination_account_id != null ? `Account #${String(metadata.destination_account_id)}` : "Credit card"),
+    }
+  }
   if (metadata.savings_mode !== "transfer") return null
 
   if (metadata.transfer_leg === "mirror") {
@@ -309,9 +390,9 @@ export const validateTransactionDetailsStep = (
     errors.account_id = "Select an account"
   }
 
-  if (!form.categoryId) {
-    errors.category_id = "Select a category"
-  }
+    if (!form.categoryId && form.type !== "transfer") {
+      errors.category_id = "Select a category"
+    }
 
   if (!form.dateValue || !isValidIsoDate(form.dateValue)) {
     errors.date = "Enter a valid date"
@@ -476,11 +557,15 @@ export const describeReviewFinancialEffects = (
 
   if (form.type === "expense") {
     const amortizeMonthsCount = Number(form.amortizeMonths) || 1
+    const isCreditCard = selectedAccount?.type === "credit_card"
     if (amortizeMonthsCount > 1 && mode !== "edit") {
-      return `The full ${amountDisplay} leaves "${accountName}" immediately. For monthly budgets, the expense is spread evenly across ${amortizeMonthsCount} monthly slices.`
+      return `The full ${amountDisplay} ${isCreditCard ? `increases "${accountName}" debt` : `leaves "${accountName}"`} immediately. For monthly budgets, the expense is spread evenly across ${amortizeMonthsCount} monthly slices.`
     }
     if (mode === "edit") {
       return `${amountDisplay} on "${accountName}" will recalculate the account balance delta atomically if the amount, type, or account changed.`
+    }
+    if (isCreditCard) {
+      return `${amountDisplay} increases outstanding debt on "${accountName}" and counts once as an expense without debiting any bank account.`
     }
     return `${amountDisplay} will be deducted from "${accountName}" as an expense.`
   }

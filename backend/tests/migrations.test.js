@@ -76,6 +76,28 @@ describe("database migrations and seeders structural contracts", () => {
     assert.match(joinedDown, /DROP COLUMN IF EXISTS accounting_date/i);
   });
 
+  it("ensures Phase 3 credit card billing migration creates and rolls back statements and allocations cleanly", async () => {
+    const migration = require(
+      path.join(migrationsDir, "20261204000000-add-credit-card-statements-and-allocations.cjs")
+    );
+    const upQueries = [];
+    const downQueries = [];
+
+    await migration.up({ sequelize: { query: async (sql) => upQueries.push(sql) } }, {});
+    await migration.down({ sequelize: { query: async (sql) => downQueries.push(sql) } }, {});
+
+    const joinedUp = upQueries.join("\n");
+    assert.match(joinedUp, /CREATE TABLE IF NOT EXISTS credit_card_statements/i);
+    assert.match(joinedUp, /CREATE TABLE IF NOT EXISTS credit_card_statement_allocations/i);
+    assert.match(joinedUp, /uq_cc_stmt_account_period/i);
+    assert.match(joinedUp, /uq_cc_stmt_alloc_stmt_tx/i);
+
+    const joinedDown = downQueries.join("\n");
+    const allocDropIdx = joinedDown.indexOf("DROP TABLE IF EXISTS credit_card_statement_allocations");
+    const stmtDropIdx = joinedDown.indexOf("DROP TABLE IF EXISTS credit_card_statements");
+    assert.ok(allocDropIdx >= 0 && stmtDropIdx > allocDropIdx, "Must drop allocations before statements");
+  });
+
   it("verifies all CommonJS seeders export up() and down()", () => {
     const files = fs
       .readdirSync(seedersDir)

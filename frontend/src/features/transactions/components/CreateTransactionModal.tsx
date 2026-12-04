@@ -54,8 +54,10 @@ import {
   EXTERNAL_TRANSFER_DESTINATION_VALUE,
   formatMinorToMajorString,
   getTransactionEditConstraints,
+  isAllowedDecimalAmountKey,
   isTransactionFormDirty,
   parseMajorAmountToMinor,
+  sanitizeDecimalAmountInput,
   validateTransactionDetailsStep,
   type FormErrors,
   type FormState,
@@ -102,6 +104,8 @@ const TYPE_AMOUNT_CLASSES: Record<TransactionType, string> = {
   income: "text-type-income",
   expense: "text-type-expense",
   savings: "text-type-savings",
+  transfer: "text-foreground",
+  refund: "text-type-income",
 }
 
 const getModalTitle = (mode: TransactionModalMode): string => {
@@ -170,13 +174,13 @@ export const CreateTransactionModal = ({
       mode === "edit" && initialTransaction
         ? getTransactionEditConstraints(initialTransaction)
         : {
-            isMirrorLeg: false,
-            isInternalTransfer: false,
-            isExternalTransfer: false,
-            isAmortizedSlice: false,
-            areCoreFinancialFieldsLocked: false,
-            lockReason: null,
-          },
+          isMirrorLeg: false,
+          isInternalTransfer: false,
+          isExternalTransfer: false,
+          isAmortizedSlice: false,
+          areCoreFinancialFieldsLocked: false,
+          lockReason: null,
+        },
     [mode, initialTransaction],
   )
 
@@ -229,6 +233,7 @@ export const CreateTransactionModal = ({
       .filter(
         (account) =>
           account.is_active !== false &&
+          account.type !== "credit_card" &&
           String(account.account_id) !== form.accountId &&
           account.currency_code?.trim().toUpperCase() === selectedCurrencyCode,
       )
@@ -259,9 +264,9 @@ export const CreateTransactionModal = ({
   )
   const nextMonthLabel = accountingDateValue
     ? new Date(`${accountingDateValue}T00:00`).toLocaleDateString(undefined, {
-        month: "long",
-        year: "numeric",
-      })
+      month: "long",
+      year: "numeric",
+    })
     : ""
 
   const reviewEffectsText = useMemo(
@@ -439,11 +444,13 @@ export const CreateTransactionModal = ({
           ] as const
         ).map(({ value, label }) => {
           const isActive = form.type === value
+          const isCardRestricted =
+            selectedAccount?.type === "credit_card" && value !== "expense"
           return (
             <button
               key={value}
               type="button"
-              disabled={constraints.areCoreFinancialFieldsLocked}
+              disabled={constraints.areCoreFinancialFieldsLocked || isCardRestricted}
               aria-pressed={isActive}
               onClick={() => handleTypeChange(value)}
               className={cn(
@@ -451,7 +458,8 @@ export const CreateTransactionModal = ({
                 isActive
                   ? "bg-raised text-foreground shadow-[0_4px_12px_rgba(0,0,0,0.16),inset_0_1px_rgba(255,255,255,0.12)]"
                   : "text-muted-foreground hover:text-foreground",
-                constraints.areCoreFinancialFieldsLocked && "cursor-not-allowed opacity-50",
+                (constraints.areCoreFinancialFieldsLocked || isCardRestricted) &&
+                  "cursor-not-allowed opacity-45",
               )}
             >
               {label}
@@ -487,15 +495,34 @@ export const CreateTransactionModal = ({
             id="tx-amount"
             type="text"
             inputMode="decimal"
+            autoComplete="off"
             placeholder="0.00"
             disabled={constraints.areCoreFinancialFieldsLocked}
             value={form.amountMajor}
-            onChange={(event) =>
-              setForm((prev) => ({ ...prev, amountMajor: event.target.value }))
-            }
+            onKeyDown={(event) => {
+              if (
+                !isAllowedDecimalAmountKey(event.key, {
+                  ctrlKey: event.ctrlKey,
+                  metaKey: event.metaKey,
+                  altKey: event.altKey,
+                  currency: selectedCurrencyCode || "INR",
+                })
+              ) {
+                event.preventDefault()
+              }
+            }}
+            onChange={(event) => {
+              const sanitized = sanitizeDecimalAmountInput(
+                event.target.value,
+                selectedCurrencyCode || "INR",
+              )
+              setForm((prev) => ({ ...prev, amountMajor: sanitized }))
+            }}
             aria-invalid={errors.amount ? true : undefined}
             className={cn(
-              "h-auto min-w-0 max-w-[230px] scroll-mb-28 border-0 bg-transparent p-1 text-center text-[30px] sm:text-[35px] font-extrabold tracking-[-0.045em] text-foreground tabular-nums shadow-none focus-visible:ring-0",
+              "h-auto min-w-0 max-w-[230px] scroll-mb-28 border-0 bg-transparent p-1 text-center ",
+              "lg:text-[50px] md:text-[40px] text-[30px] font-extrabold tracking-[-0.045em]",
+              "text-foreground tabular-nums shadow-none focus-visible:ring-0",
               constraints.areCoreFinancialFieldsLocked && "opacity-60",
             )}
           />
@@ -524,6 +551,9 @@ export const CreateTransactionModal = ({
                 (account) => String(account.account_id) === value,
               )
               const nextCurrency = nextAccount?.currency_code?.trim().toUpperCase() || ""
+              if (nextAccount?.type === "credit_card" && form.type !== "expense") {
+                handleTypeChange("expense")
+              }
               setForm((prev) => {
                 const currentDest = accountOptions.find(
                   (account) => String(account.account_id) === prev.destinationAccountId,
@@ -532,7 +562,8 @@ export const CreateTransactionModal = ({
                   prev.destinationAccountId === value ||
                   (prev.destinationAccountId !== "" &&
                     prev.destinationAccountId !== EXTERNAL_TRANSFER_DESTINATION_VALUE &&
-                    currentDest?.currency_code?.trim().toUpperCase() !== nextCurrency)
+                    (currentDest?.type === "credit_card" ||
+                      currentDest?.currency_code?.trim().toUpperCase() !== nextCurrency))
                 return {
                   ...prev,
                   accountId: value,
@@ -969,24 +1000,24 @@ export const CreateTransactionModal = ({
           { label: "Account", value: selectedAccount?.name || "—" },
           ...(form.type === "savings"
             ? [
-                {
-                  label: "Saving method",
-                  value:
-                    form.savingsMode === "transfer"
-                      ? "Transfer to another account"
-                      : "Allocate on this account",
-                },
-                ...(form.savingsMode === "transfer"
-                  ? [
-                      {
-                        label: "Destination",
-                        value: isExternalTransferDestination
-                          ? "External / elsewhere"
-                          : selectedDestinationAccount?.name || "—",
-                      },
-                    ]
-                  : []),
-              ]
+              {
+                label: "Saving method",
+                value:
+                  form.savingsMode === "transfer"
+                    ? "Transfer to another account"
+                    : "Allocate on this account",
+              },
+              ...(form.savingsMode === "transfer"
+                ? [
+                  {
+                    label: "Destination",
+                    value: isExternalTransferDestination
+                      ? "External / elsewhere"
+                      : selectedDestinationAccount?.name || "—",
+                  },
+                ]
+                : []),
+            ]
             : []),
           { label: "Category", value: selectedCategory?.name || "—" },
           {
@@ -1002,11 +1033,11 @@ export const CreateTransactionModal = ({
             : []),
           ...(isAmortized && amortizationSummary
             ? [
-                {
-                  label: "Spreads over",
-                  value: `${amortizeMonthsCount} months · ~${amortizationSummary.perMonthFormatted}/mo (${amortizationSummary.startLabel} – ${amortizationSummary.endLabel})`,
-                },
-              ]
+              {
+                label: "Spreads over",
+                value: `${amortizeMonthsCount} months · ~${amortizationSummary.perMonthFormatted}/mo (${amortizationSummary.startLabel} – ${amortizationSummary.endLabel})`,
+              },
+            ]
             : []),
         ].map(({ label, value }) => (
           <div

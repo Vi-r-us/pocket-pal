@@ -87,7 +87,7 @@ const pageHeaderContent: Record<string, HeaderContent> = {
   "/accounts": {
     eyebrow: "Balances & accounts",
     title: "Accounts",
-    subtitle: "Track balances and keep every account in sync.",
+    subtitle: "Track recorded balances, assets, and account settings.",
   },
   "/transactions": {
     eyebrow: "Your financial activity",
@@ -519,9 +519,9 @@ const AppShellLayout = () => {
               isSidebarOpen ? "xl:flex" : "xl:mt-2 xl:hidden",
             )}
           >
-            <span className="rounded-[6px] border border-stroke-strong px-[5px] py-[4px] text-[9px] font-semibold uppercase leading-none tracking-[0.05em] text-muted-foreground">
+            {/* <span className="rounded-[6px] border border-stroke-strong px-[5px] py-[4px] text-[9px] font-semibold uppercase leading-none tracking-[0.05em] text-muted-foreground">
               Personal
-            </span>
+            </span> */}
             <button
               type="button"
               aria-label="Collapse sidebar"

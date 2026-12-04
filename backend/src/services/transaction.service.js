@@ -4,13 +4,30 @@ import logger from "../utils/logger.js";
 import ApiError from "../utils/ApiError.js";
 import { Op, fn, col, where as sequelizeWhere } from "sequelize";
 import { sequelize } from "../db/sequelize.js";
-import { Account, Category, CategoryGroup, Currency, FXRate, Transaction, User, UserHiddenCategory } from "../models/index.js";
+import {
+  Account,
+  Category,
+  CategoryGroup,
+  CreditCardStatementAllocation,
+  Currency,
+  FXRate,
+  Transaction,
+  User,
+  UserHiddenCategory,
+} from "../models/index.js";
 import { createLog } from "./log.service.js";
 import { serializeTransactionsToCsv } from "../utils/transactionCsv.js";
 import { getOrFetchRate } from "./fx.service.js";
 import { sanitizeDate } from "../utils/sanitize.js";
-import { TRANSACTION_TYPE_NORMALIZATION_MAP } from "../constants/constants.js";
+import {
+  RESERVED_INTERNAL_METADATA_KEYS,
+  TRANSACTION_TYPE_NORMALIZATION_MAP,
+} from "../constants/constants.js";
 import { getBalanceDelta, getBalanceDeltaFromTransaction } from "../utils/accountBalance.js";
+import {
+  isCreditCardRepaymentTransaction,
+  isRefundTransaction,
+} from "../utils/creditCardTransaction.js";
 import {
   buildAllocateMetadata,
   buildExternalTransferMetadata,
@@ -35,6 +52,34 @@ function resolveValidatedNotes(rawNotes) {
     throw new ApiError(400, error);
   }
   return canonical;
+}
+
+async function cleanupRepaymentStatementAllocations(userId, legs, dbTransaction) {
+  const repaymentLegs = (legs || []).filter((leg) => isCreditCardRepaymentTransaction(leg));
+  if (repaymentLegs.length === 0) return 0;
+
+  const txIds = [...new Set(repaymentLegs.map((leg) => Number(leg.transaction_id)).filter((id) => id > 0))];
+  const groupIds = [
+    ...new Set(
+      repaymentLegs
+        .map((leg) => leg.transfer_group_id || getTransactionMetadata(leg)?.transfer_group_id || null)
+        .filter(Boolean)
+    ),
+  ];
+
+  const orConditions = [];
+  if (txIds.length > 0) orConditions.push({ repayment_transaction_id: { [Op.in]: txIds } });
+  if (groupIds.length > 0) orConditions.push({ transfer_group_id: { [Op.in]: groupIds } });
+  if (orConditions.length === 0) return 0;
+
+  const removed = await CreditCardStatementAllocation.destroy({
+    where: {
+      user_id: userId,
+      [Op.or]: orConditions,
+    },
+    transaction: dbTransaction,
+  });
+  return Number(removed) || 0;
 }
 
 /**
@@ -123,6 +168,45 @@ function buildTransactionsWhere(userId, params = {}) {
   return where;
 }
 
+function assertNoReservedInternalMetadata(rawMetadata) {
+  if (rawMetadata == null) return;
+  if (typeof rawMetadata !== "object" || Array.isArray(rawMetadata)) {
+    throw new ApiError(400, "metadata must be a JSON object");
+  }
+  const present = RESERVED_INTERNAL_METADATA_KEYS.filter((key) =>
+    Object.prototype.hasOwnProperty.call(rawMetadata, key)
+  );
+  if (present.length > 0) {
+    throw new ApiError(
+      400,
+      `Reserved internal metadata keys cannot be set directly: ${present.join(", ")}`
+    );
+  }
+}
+
+async function lockAccountsForUpdate(userId, accountIds, dbTransaction) {
+  const uniqueSortedIds = [
+    ...new Set((accountIds || []).map(Number).filter((id) => Number.isInteger(id) && id > 0)),
+  ].sort((left, right) => left - right);
+
+  const lockOpt = dbTransaction?.LOCK?.UPDATE ? { lock: dbTransaction.LOCK.UPDATE } : {};
+  const lockedAccounts = new Map();
+
+  for (const accountId of uniqueSortedIds) {
+    const account = await Account.findOne({
+      where: { account_id: accountId, user_id: userId },
+      ...(dbTransaction ? { transaction: dbTransaction } : {}),
+      ...lockOpt,
+    });
+    if (!account) {
+      throw new ApiError(404, "Account not found");
+    }
+    lockedAccounts.set(accountId, account);
+  }
+
+  return lockedAccounts;
+}
+
 async function resolveCategory(userId, categoryId, dbTransaction = null) {
   const category = await Category.findOne({
     where: {
@@ -176,6 +260,9 @@ async function validateSavingsTransferAccounts(userId, sourceAccount, destinatio
   if (!destinationAccount.is_active) {
     throw new ApiError(400, "Destination account is not active");
   }
+  if (String(destinationAccount.type || "").toLowerCase() === "credit_card") {
+    throw new ApiError(400, "Use credit-card repayments instead of savings transfers for credit card accounts");
+  }
   if (destinationAccount.currency_code !== sourceAccount.currency_code) {
     throw new ApiError(400, "Destination account must use the same currency as the source account");
   }
@@ -187,9 +274,9 @@ async function applyBalanceDelta(account, delta, dbTransaction) {
   await account.increment("balance_minor", { by: delta, transaction: dbTransaction });
 }
 
-async function findLinkedTransferTransactions(userId, transaction) {
+async function findLinkedTransferTransactions(userId, transaction, dbTransaction = null) {
   const metadata = getTransactionMetadata(transaction);
-  const groupId = metadata.transfer_group_id;
+  const groupId = transaction.transfer_group_id || metadata.transfer_group_id;
   if (!groupId) return [transaction];
 
   return Transaction.findAll({
@@ -197,9 +284,11 @@ async function findLinkedTransferTransactions(userId, transaction) {
       user_id: userId,
       [Op.or]: [
         { transaction_id: transaction.transaction_id },
+        { transfer_group_id: groupId },
         { metadata: { [Op.contains]: { transfer_group_id: groupId } } },
       ],
     },
+    ...(dbTransaction ? { transaction: dbTransaction } : {}),
   });
 }
 
@@ -207,11 +296,11 @@ async function findLinkedTransferTransactions(userId, transaction) {
  * Resolve all transactions that should be acted on together with the given one:
  * transfer-group legs or amortization-group slices. Falls back to the single transaction.
  */
-async function findLinkedTransactions(userId, transaction) {
+async function findLinkedTransactions(userId, transaction, dbTransaction = null) {
   const metadata = getTransactionMetadata(transaction);
 
-  if (metadata.transfer_group_id) {
-    return findLinkedTransferTransactions(userId, transaction);
+  if (transaction.transfer_group_id || metadata.transfer_group_id) {
+    return findLinkedTransferTransactions(userId, transaction, dbTransaction);
   }
 
   const amortizationGroupId = getAmortizationGroupId(transaction);
@@ -224,6 +313,7 @@ async function findLinkedTransactions(userId, transaction) {
           { metadata: { [Op.contains]: { amortization: { group_id: amortizationGroupId } } } },
         ],
       },
+      ...(dbTransaction ? { transaction: dbTransaction } : {}),
     });
   }
 
@@ -344,19 +434,40 @@ async function createSavingsTransferPair(userId, data, account, category, normal
   const transferGroupId = randomUUID();
   const notes = resolveValidatedNotes(data.notes) ?? null;
 
+  const { baseCurrency, amountBaseMinor, fxRate } = await computeFxSnapshot(userId, {
+    amountMinor: data.amount_minor,
+    currency,
+    account,
+    timestamp,
+  });
+  const destBaseCurrency = await resolveBaseCurrency(userId, destinationAccount.currency_code);
+  const destFxRate = await getOrFetchRate(currency, destBaseCurrency, new Date(timestamp).toISOString().slice(0, 10));
+  const fromCurrencyRow = await Currency.findByPk(currency);
+  const destBaseCurrencyRow = await Currency.findByPk(destBaseCurrency);
+  const destAmountBaseMinor = computeAmountBaseMinor(
+    data.amount_minor,
+    destFxRate.rate,
+    fromCurrencyRow.minor_unit,
+    destBaseCurrencyRow.minor_unit
+  );
+
   return sequelize.transaction(async (dbTransaction) => {
-    const { baseCurrency, amountBaseMinor, fxRate } = await computeFxSnapshot(userId, {
-      amountMinor: data.amount_minor,
-      currency,
-      account,
-      timestamp,
-    });
+    const lockedAccounts = await lockAccountsForUpdate(
+      userId,
+      [data.account_id, destinationAccount.account_id],
+      dbTransaction
+    );
+    const lockedSource = lockedAccounts.get(Number(data.account_id));
+    const lockedDest = lockedAccounts.get(Number(destinationAccount.account_id));
+    if (!lockedSource.is_active || !lockedDest.is_active) {
+      throw new ApiError(400, "Account is not active");
+    }
 
     const primaryMetadata = {
       ...(data.metadata && typeof data.metadata === "object" ? data.metadata : {}),
       ...buildPrimaryTransferMetadata({
         transferGroupId,
-        destinationAccountId: destinationAccount.account_id,
+        destinationAccountId: lockedDest.account_id,
       }),
     };
 
@@ -365,6 +476,7 @@ async function createSavingsTransferPair(userId, data, account, category, normal
         user_id: userId,
         account_id: data.account_id,
         category_id: data.category_id,
+        transfer_group_id: transferGroupId,
         amount_minor: data.amount_minor,
         currency,
         base_currency: baseCurrency,
@@ -381,22 +493,12 @@ async function createSavingsTransferPair(userId, data, account, category, normal
       { transaction: dbTransaction }
     );
 
-    const destBaseCurrency = await resolveBaseCurrency(userId, destinationAccount.currency_code);
-    const destFxRate = await getOrFetchRate(currency, destBaseCurrency, new Date(timestamp).toISOString().slice(0, 10));
-    const fromCurrencyRow = await Currency.findByPk(currency);
-    const destBaseCurrencyRow = await Currency.findByPk(destBaseCurrency);
-    const destAmountBaseMinor = computeAmountBaseMinor(
-      data.amount_minor,
-      destFxRate.rate,
-      fromCurrencyRow.minor_unit,
-      destBaseCurrencyRow.minor_unit
-    );
-
     await Transaction.create(
       {
         user_id: userId,
-        account_id: destinationAccount.account_id,
+        account_id: lockedDest.account_id,
         category_id: data.category_id,
+        transfer_group_id: transferGroupId,
         amount_minor: data.amount_minor,
         currency,
         base_currency: destBaseCurrency,
@@ -404,7 +506,7 @@ async function createSavingsTransferPair(userId, data, account, category, normal
         fx_rate_id: destFxRate.fx_rate_id,
         type: normalizedType,
         source: "transfer",
-        description: `Transfer from ${account.name}`,
+        description: `Transfer from ${lockedSource.name}`,
         notes: null,
         metadata: buildMirrorTransferMetadata({
           transferGroupId,
@@ -424,8 +526,8 @@ async function createSavingsTransferPair(userId, data, account, category, normal
       transfer_leg: "mirror",
     });
 
-    await applyBalanceDelta(account, primaryDelta, dbTransaction);
-    await applyBalanceDelta(destinationAccount, mirrorDelta, dbTransaction);
+    await applyBalanceDelta(lockedSource, primaryDelta, dbTransaction);
+    await applyBalanceDelta(lockedDest, mirrorDelta, dbTransaction);
 
     return primary;
   });
@@ -465,6 +567,12 @@ async function createAmortizedTransaction(userId, data, account, normalizedType)
   const notes = resolveValidatedNotes(data.notes) ?? null;
 
   return sequelize.transaction(async (dbTransaction) => {
+    const lockedAccounts = await lockAccountsForUpdate(userId, [data.account_id], dbTransaction);
+    const lockedAccount = lockedAccounts.get(Number(data.account_id));
+    if (!lockedAccount.is_active) {
+      throw new ApiError(400, "Account is not active");
+    }
+
     let firstSlice = null;
     for (let index = 0; index < months; index += 1) {
       const sliceAmount = baseSlice + (index === 0 ? remainder : 0);
@@ -503,7 +611,7 @@ async function createAmortizedTransaction(userId, data, account, normalizedType)
       );
 
       const delta = getBalanceDelta(normalizedType, sliceAmount);
-      await applyBalanceDelta(account, delta, dbTransaction);
+      await applyBalanceDelta(lockedAccount, delta, dbTransaction);
 
       if (index === 0) firstSlice = slice;
     }
@@ -522,14 +630,32 @@ async function createTransaction(userId, data) {
   }
 
   try {
+    assertNoReservedInternalMetadata(data.metadata);
+
+    const normalizedType = normalizeTransactionType(data.type);
+    if (normalizedType === "transfer" || normalizedType === "refund") {
+      throw new ApiError(400, "Use dedicated credit-card repayment or refund endpoints for this operation");
+    }
+
+    const parsedAmount = Number(data.amount_minor);
+    if (!Number.isInteger(parsedAmount) || parsedAmount <= 0) {
+      throw new ApiError(400, "Amount (minor units) must be a positive integer");
+    }
+
     const account = await resolveAccount(userId, data.account_id);
     if (!account.is_active) {
       throw new ApiError(400, "Account is not active");
     }
 
+    if (String(account.type || "").toLowerCase() === "credit_card" && normalizedType !== "expense") {
+      throw new ApiError(
+        400,
+        "Credit card accounts only support expenses here; use the dedicated repayment or refund endpoints"
+      );
+    }
+
     const category = await resolveCategory(userId, data.category_id);
 
-    const normalizedType = normalizeTransactionType(data.type);
     if (category.type && normalizeTransactionType(category.type) !== normalizedType) {
       throw new ApiError(400, "Selected category type does not match transaction type");
     }
@@ -574,26 +700,38 @@ async function createTransaction(userId, data) {
 
     const notes = resolveValidatedNotes(data.notes) ?? null;
 
-    const transaction = await Transaction.create({
-      user_id: userId,
-      account_id: data.account_id,
-      category_id: data.category_id,
-      amount_minor: data.amount_minor,
-      currency,
-      base_currency: baseCurrency,
-      amount_base_minor: amountBaseMinor,
-      fx_rate_id: fxRate.fx_rate_id,
-      type: normalizedType,
-      source: data.source || "manual",
-      description: data.description ?? "",
-      notes,
-      metadata: data.metadata ?? null,
-      timestamp,
-      accounting_date: data.accounting_date ?? null,
-    });
+    const transaction = await sequelize.transaction(async (dbTransaction) => {
+      const lockedAccounts = await lockAccountsForUpdate(userId, [data.account_id], dbTransaction);
+      const lockedAccount = lockedAccounts.get(Number(data.account_id));
+      if (!lockedAccount.is_active) {
+        throw new ApiError(400, "Account is not active");
+      }
 
-    const balanceDelta = getBalanceDelta(normalizedType, data.amount_minor);
-    await applyBalanceDelta(account, balanceDelta);
+      const created = await Transaction.create(
+        {
+          user_id: userId,
+          account_id: data.account_id,
+          category_id: data.category_id,
+          amount_minor: data.amount_minor,
+          currency,
+          base_currency: baseCurrency,
+          amount_base_minor: amountBaseMinor,
+          fx_rate_id: fxRate.fx_rate_id,
+          type: normalizedType,
+          source: data.source || "manual",
+          description: data.description ?? "",
+          notes,
+          metadata: data.metadata ?? null,
+          timestamp,
+          accounting_date: data.accounting_date ?? null,
+        },
+        { transaction: dbTransaction }
+      );
+
+      const balanceDelta = getBalanceDelta(normalizedType, data.amount_minor);
+      await applyBalanceDelta(lockedAccount, balanceDelta, dbTransaction);
+      return created;
+    });
 
     logger.info({ userId, transactionId: transaction.transaction_id }, "Transaction created");
     return transaction;
@@ -603,7 +741,7 @@ async function createTransaction(userId, data) {
   }
 }
 
-const accountInclude = { model: Account, as: "account", attributes: ["account_id", "name", "currency_code"] };
+const accountInclude = { model: Account, as: "account", attributes: ["account_id", "name", "type", "currency_code"] };
 const fxRateInclude = { model: FXRate, as: "fxRate", attributes: ["fx_rate_id", "rate", "as_of_date", "source"] };
 const categoryGroupInclude = {
   model: CategoryGroup,
@@ -770,6 +908,9 @@ async function fetchTransactionSummary(userId, params = {}) {
         bucket.income_minor += amountMinor;
       } else if (normalizedType === "expense") {
         bucket.expense_minor += amountMinor;
+      } else if (normalizedType === "refund") {
+        // Refunds act strictly as contra-expense reductions, never income.
+        bucket.expense_minor -= amountMinor;
       } else if (normalizedType === "savings" && isPrimarySavingsContribution(row)) {
         bucket.savings_minor += amountMinor;
       }
@@ -846,6 +987,18 @@ function isTransferSavingsTransaction(transaction) {
 }
 
 function assertTransferEditableFields(transaction, data) {
+  if (normalizeTransactionType(transaction.type) === "transfer" || isCreditCardRepaymentTransaction(transaction)) {
+    const blockedFields = ["account_id", "amount_minor", "currency", "type", "category_id"];
+    const attempted = blockedFields.filter((field) => data[field] !== undefined);
+    if (attempted.length > 0) {
+      throw new ApiError(
+        400,
+        "Credit card repayments cannot change amount, account, category, or type. Delete and recreate instead."
+      );
+    }
+    return;
+  }
+
   if (!isTransferSavingsTransaction(transaction) || !isInternalTransferSavings(transaction)) return;
 
   const blockedFields = ["account_id", "amount_minor", "currency", "type", "category_id"];
@@ -885,6 +1038,10 @@ async function updateTransaction(userId, transactionId, data) {
   }
 
   try {
+    if (data.metadata !== undefined) {
+      assertNoReservedInternalMetadata(data.metadata);
+    }
+
     const transaction = await Transaction.findOne({
       where: { transaction_id: transactionId, user_id: userId },
     });
@@ -900,16 +1057,60 @@ async function updateTransaction(userId, transactionId, data) {
     assertTransferEditableFields(transaction, data);
     assertAmortizationEditableFields(transaction, data);
 
+    const existingNormalizedType = normalizeTransactionType(transaction.type);
+    const requestedNormalizedType =
+      data.type !== undefined ? normalizeTransactionType(data.type) : existingNormalizedType;
+
+    if (
+      data.type !== undefined &&
+      requestedNormalizedType !== existingNormalizedType &&
+      (existingNormalizedType === "refund" ||
+        existingNormalizedType === "transfer" ||
+        requestedNormalizedType === "refund" ||
+        requestedNormalizedType === "transfer")
+    ) {
+      throw new ApiError(400, "Cannot convert between standard transactions and refund or transfer records");
+    }
+
+    if (data.amount_minor !== undefined) {
+      const parsedAmount = Number(data.amount_minor);
+      if (!Number.isInteger(parsedAmount) || parsedAmount <= 0) {
+        throw new ApiError(400, "Amount (minor units) must be a positive integer");
+      }
+    }
+
     const currentAccount = await resolveAccount(userId, transaction.account_id);
 
     const nextAccountId = data.account_id ?? transaction.account_id;
-    const nextAccount = await resolveAccount(userId, nextAccountId);
+    const nextAccount =
+      Number(nextAccountId) === Number(currentAccount.account_id)
+        ? currentAccount
+        : await resolveAccount(userId, nextAccountId);
 
-    const nextType = normalizeTransactionType(data.type ?? transaction.type);
+    if (data.account_id !== undefined && nextAccount.is_active === false) {
+      throw new ApiError(400, "Account is not active");
+    }
+
+    const nextType = requestedNormalizedType;
+    if (
+      String(nextAccount.type || "").toLowerCase() === "credit_card" &&
+      nextType !== "expense" &&
+      nextType !== "refund" &&
+      nextType !== "transfer"
+    ) {
+      throw new ApiError(
+        400,
+        "Credit card accounts only support expense, refund, or repayment transfer transactions"
+      );
+    }
+
     const nextCategoryId = data.category_id ?? transaction.category_id;
-    const nextCategory = await resolveCategory(userId, nextCategoryId);
-    if (nextCategory.type && normalizeTransactionType(nextCategory.type) !== nextType) {
-      throw new ApiError(400, "Selected category type does not match transaction type");
+    if (nextType !== "transfer") {
+      const nextCategory = await resolveCategory(userId, nextCategoryId);
+      const expectedCategoryType = nextType === "refund" ? "expense" : nextType;
+      if (nextCategory.type && normalizeTransactionType(nextCategory.type) !== expectedCategoryType) {
+        throw new ApiError(400, "Selected category type does not match transaction type");
+      }
     }
 
     const nextAmountMinor = data.amount_minor ?? transaction.amount_minor;
@@ -935,7 +1136,12 @@ async function updateTransaction(userId, transactionId, data) {
     const allowed = {};
     if (data.description !== undefined) allowed.description = data.description;
     if (data.notes !== undefined) allowed.notes = resolveValidatedNotes(data.notes) ?? null;
-    if (data.metadata !== undefined) allowed.metadata = data.metadata;
+    if (data.metadata !== undefined) {
+      allowed.metadata =
+        isRefundTransaction(transaction)
+          ? { ...metadata, ...data.metadata }
+          : data.metadata;
+    }
     if (data.source !== undefined) allowed.source = data.source;
     if (data.timestamp !== undefined) allowed.timestamp = data.timestamp;
     if (data.accounting_date !== undefined) allowed.accounting_date = data.accounting_date;
@@ -965,45 +1171,63 @@ async function updateTransaction(userId, transactionId, data) {
       allowed.timestamp = nextTimestamp;
     }
 
-    const oldDelta = getBalanceDeltaFromTransaction(transaction);
-    const newDelta = shouldReprice
-      ? getBalanceDelta(nextType, nextAmountMinor, {
-          savings_mode: getSavingsMode(metadata),
-          transfer_leg: getTransferLeg(metadata),
-          metadata,
-        })
-      : oldDelta;
+    await sequelize.transaction(async (dbTransaction) => {
+      const lockedAccounts = await lockAccountsForUpdate(
+        userId,
+        [currentAccount.account_id, nextAccount.account_id],
+        dbTransaction
+      );
+      const lockedCurrentAccount = lockedAccounts.get(Number(currentAccount.account_id));
+      const lockedNextAccount = lockedAccounts.get(Number(nextAccount.account_id));
 
-    if (currentAccount.account_id === nextAccount.account_id) {
-      const deltaDiff = newDelta - oldDelta;
-      if (deltaDiff !== 0) {
-        await applyBalanceDelta(currentAccount, deltaDiff);
+      const freshTx =
+        (await Transaction.findOne({
+          where: { transaction_id: transactionId, user_id: userId },
+          transaction: dbTransaction,
+        })) || transaction;
+
+      const oldDelta = getBalanceDeltaFromTransaction(freshTx);
+      const newDelta = shouldReprice
+        ? getBalanceDelta(nextType, nextAmountMinor, {
+            savings_mode: getSavingsMode(metadata),
+            transfer_leg: getTransferLeg(metadata),
+            transfer_role: metadata.transfer_role ?? null,
+            metadata,
+          })
+        : oldDelta;
+
+      if (lockedCurrentAccount.account_id === lockedNextAccount.account_id) {
+        const deltaDiff = newDelta - oldDelta;
+        if (deltaDiff !== 0) {
+          await applyBalanceDelta(lockedCurrentAccount, deltaDiff, dbTransaction);
+        }
+      } else {
+        await applyBalanceDelta(lockedCurrentAccount, -oldDelta, dbTransaction);
+        await applyBalanceDelta(lockedNextAccount, newDelta, dbTransaction);
       }
-    } else {
-      await applyBalanceDelta(currentAccount, -oldDelta);
-      await applyBalanceDelta(nextAccount, newDelta);
-    }
 
-    await transaction.update(allowed);
+      await freshTx.update(allowed, { transaction: dbTransaction });
 
-    if (
-      isTransferSavingsTransaction(transaction) &&
-      isInternalTransferSavings(transaction) &&
-      data.timestamp !== undefined
-    ) {
-      const groupId = metadata.transfer_group_id;
-      if (groupId) {
-        await Transaction.update(
-          { timestamp: data.timestamp },
-          {
-            where: {
-              user_id: userId,
-              metadata: { [Op.contains]: { transfer_group_id: groupId, transfer_leg: "mirror" } },
-            },
-          }
-        );
+      if (
+        ((isTransferSavingsTransaction(freshTx) && isInternalTransferSavings(freshTx)) ||
+          isCreditCardRepaymentTransaction(freshTx)) &&
+        data.timestamp !== undefined
+      ) {
+        const groupId = freshTx.transfer_group_id || metadata.transfer_group_id;
+        if (groupId) {
+          await Transaction.update(
+            { timestamp: data.timestamp },
+            {
+              where: {
+                user_id: userId,
+                metadata: { [Op.contains]: { transfer_group_id: groupId, transfer_leg: "mirror" } },
+              },
+              transaction: dbTransaction,
+            }
+          );
+        }
       }
-    }
+    });
 
     const updatedTransaction = await Transaction.findOne({
       where: { transaction_id: transactionId, user_id: userId },
@@ -1032,27 +1256,60 @@ async function deleteTransaction(userId, transactionId) {
   }
 
   try {
-    const transaction = await Transaction.findOne({
-      where: { transaction_id: transactionId, user_id: userId },
-    });
-    if (!transaction) {
-      throw new ApiError(404, "Transaction not found");
-    }
-
-    const linked = await findLinkedTransactions(userId, transaction);
+    let deletedCount = 0;
 
     await sequelize.transaction(async (dbTransaction) => {
-      for (const leg of linked) {
-        const account = await Account.findByPk(leg.account_id, { transaction: dbTransaction });
-        if (account) {
-          const reverseDelta = -getBalanceDeltaFromTransaction(leg);
-          await applyBalanceDelta(account, reverseDelta, dbTransaction);
+      const transaction = await Transaction.findOne({
+        where: { transaction_id: transactionId, user_id: userId },
+        transaction: dbTransaction,
+      });
+      if (!transaction) {
+        throw new ApiError(404, "Transaction not found");
+      }
+
+      const linked = await findLinkedTransactions(userId, transaction, dbTransaction);
+      const dedupedLinkedMap = new Map();
+      for (const leg of linked || []) {
+        dedupedLinkedMap.set(Number(leg.transaction_id), leg);
+      }
+      const dedupedLinked = Array.from(dedupedLinkedMap.values()).sort(
+        (left, right) =>
+          Number(left.account_id) - Number(right.account_id) ||
+          Number(left.transaction_id) - Number(right.transaction_id)
+      );
+
+      const lockOpt = dbTransaction?.LOCK?.UPDATE ? { lock: dbTransaction.LOCK.UPDATE } : {};
+      const reversalsByAccountId = new Map();
+      for (const leg of dedupedLinked) {
+        const reverseDelta = -getBalanceDeltaFromTransaction(leg);
+        if (reverseDelta !== 0) {
+          const accountId = Number(leg.account_id);
+          reversalsByAccountId.set(accountId, (reversalsByAccountId.get(accountId) || 0) + reverseDelta);
         }
+      }
+
+      const sortedAccountIds = Array.from(reversalsByAccountId.keys()).sort((a, b) => a - b);
+      for (const accountId of sortedAccountIds) {
+        const account = await Account.findOne({
+          where: { account_id: accountId, user_id: userId },
+          transaction: dbTransaction,
+          ...lockOpt,
+        });
+        if (account) {
+          const delta = reversalsByAccountId.get(accountId) || 0;
+          await applyBalanceDelta(account, delta, dbTransaction);
+        }
+      }
+
+      await cleanupRepaymentStatementAllocations(userId, dedupedLinked, dbTransaction);
+
+      for (const leg of dedupedLinked) {
         await leg.destroy({ transaction: dbTransaction });
       }
+      deletedCount = dedupedLinked.length;
     });
 
-    logger.info({ userId, transactionId, deletedCount: linked.length }, "Transaction deleted");
+    logger.info({ userId, transactionId, deletedCount }, "Transaction deleted");
   } catch (err) {
     if (err instanceof ApiError) throw err;
     throw handleServerError(err, "Error deleting transaction", 500);
@@ -1133,8 +1390,9 @@ async function collectLinkedTransactionGroup(userId, selectedRows, dbTransaction
   for (const tx of selectedRows) {
     byId.set(Number(tx.transaction_id), tx);
     const meta = getTransactionMetadata(tx);
-    if (meta.transfer_group_id) {
-      transferGroupIds.add(String(meta.transfer_group_id));
+    const groupId = tx.transfer_group_id || meta.transfer_group_id;
+    if (groupId) {
+      transferGroupIds.add(String(groupId));
     }
     const amortGroupId = getAmortizationGroupId(meta);
     if (amortGroupId) {
@@ -1144,6 +1402,7 @@ async function collectLinkedTransactionGroup(userId, selectedRows, dbTransaction
 
   const groupConditions = [];
   for (const groupId of transferGroupIds) {
+    groupConditions.push({ transfer_group_id: groupId });
     groupConditions.push({ metadata: { [Op.contains]: { transfer_group_id: groupId } } });
   }
   for (const groupId of amortizationGroupIds) {
@@ -1177,7 +1436,11 @@ function inspectBulkSelectionMetadata(rows, { effectiveDeleteCount, linkedExtraC
   const hasMixedTypes = distinctTypes.length > 1;
   const hasMirrorLeg = rows.some((tx) => getTransactionMetadata(tx).transfer_leg === "mirror");
   const hasInternalTransfer = rows.some((tx) => {
-    return isTransferSavingsTransaction(tx) && isInternalTransferSavings(tx);
+    return (
+      (isTransferSavingsTransaction(tx) && isInternalTransferSavings(tx)) ||
+      normalizeTransactionType(tx.type) === "transfer" ||
+      isCreditCardRepaymentTransaction(tx)
+    );
   });
   const hasAmortizedSlice = rows.some((tx) => Boolean(getAmortizationGroupId(tx)));
 
@@ -1278,7 +1541,7 @@ async function bulkUpdateTransactionCategory(userId, { scope, category_id }) {
         throw new ApiError(400, "Selected category is hidden");
       }
 
-      if (category.type && normalizeTransactionType(category.type) !== singleType) {
+      if (category.type && normalizeTransactionType(category.type) !== (singleType === "refund" ? "expense" : singleType)) {
         throw new ApiError(400, "Selected category type does not match transaction type");
       }
 
@@ -1359,6 +1622,7 @@ async function bulkDeleteTransactions(userId, { scope }) {
 
       const sortedAccountIds = Array.from(reversalsByAccountId.keys()).sort((left, right) => left - right);
       if (sortedAccountIds.length > 0) {
+        const lockOpt = dbTransaction?.LOCK?.UPDATE ? { lock: dbTransaction.LOCK.UPDATE } : {};
         const accounts = await Account.findAll({
           where: {
             user_id: userId,
@@ -1366,6 +1630,7 @@ async function bulkDeleteTransactions(userId, { scope }) {
           },
           order: [["account_id", "ASC"]],
           transaction: dbTransaction,
+          ...lockOpt,
         });
 
         const accountById = new Map((accounts || []).map((acc) => [Number(acc.account_id), acc]));
@@ -1377,6 +1642,8 @@ async function bulkDeleteTransactions(userId, { scope }) {
           }
         }
       }
+
+      await cleanupRepaymentStatementAllocations(userId, allAffectedRows, dbTransaction);
 
       await Transaction.destroy({
         where: {
@@ -1465,7 +1732,10 @@ async function exportTransactionsCsv(userId, { scope, sort_by = "timestamp", sor
     const destAccountIds = [
       ...new Set(
         rows
-          .map((tx) => getTransactionMetadata(tx).destination_account_id)
+          .flatMap((tx) => {
+            const meta = getTransactionMetadata(tx);
+            return [meta.destination_account_id, meta.source_account_id];
+          })
           .filter((id) => id != null)
           .map(Number)
       ),
@@ -1529,4 +1799,10 @@ export {
   resolveBaseCurrency,
   computeAmountBaseMinor,
   isPrimarySavingsContribution,
+  lockAccountsForUpdate,
+  resolveCategory,
+  resolveValidatedNotes,
+  computeFxSnapshot,
+  applyBalanceDelta,
+  normalizeTransactionType,
 };

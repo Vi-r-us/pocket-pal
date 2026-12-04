@@ -19,6 +19,8 @@ const TYPE_AMOUNT_CLASS: Record<TransactionType, string> = {
   income: "text-type-income",
   expense: "text-type-expense",
   savings: "text-type-savings",
+  transfer: "text-foreground",
+  refund: "text-type-income",
 }
 
 type TransactionsActivityFeedProps = {
@@ -96,6 +98,7 @@ export const TransactionsActivityFeed = ({
               const isInspectorActive = !isSelectionMode && selectedRowId === row.transaction_id
               const transferBadge = getSavingsTransferBadgeLabel(
                 row.raw_transaction.metadata,
+                row.type,
               )
               const amortizationBadge = getAmortizationBadgeLabel(
                 row.raw_transaction.metadata,
@@ -183,6 +186,7 @@ export const TransactionsActivityFeed = ({
                         row.amount_minor,
                         row.currency,
                         row.type,
+                        row.raw_transaction.metadata,
                       )}
                     </span>
                     {timeLabel ? (

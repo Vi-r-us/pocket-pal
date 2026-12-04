@@ -238,6 +238,7 @@ describe("transaction validation, edits, deletions, transfers, and amortization"
     };
     const mirrorUpdates = [];
 
+    mock.method(sequelize, "transaction", async (cb) => cb({}));
     mock.method(Transaction, "findOne", async ({ where }) =>
       where.user_id === 9 && where.transaction_id === 15 ? primaryTx : null
     );
@@ -307,6 +308,7 @@ describe("transaction validation, edits, deletions, transfers, and amortization"
       },
     };
 
+    mock.method(sequelize, "transaction", async (cb) => cb({}));
     mock.method(Transaction, "findOne", async ({ where }) =>
       where.user_id === 9 && where.transaction_id === 30 ? tx : null
     );
@@ -369,7 +371,9 @@ describe("transaction validation, edits, deletions, transfers, and amortization"
       where.user_id === 9 && where.transaction_id === 100 ? primaryLeg : null
     );
     mock.method(Transaction, "findAll", async () => [primaryLeg, mirrorLeg]);
-    mock.method(Account, "findByPk", async (id) => (id === 1 ? srcAccount : id === 2 ? dstAccount : null));
+    mock.method(Account, "findOne", async ({ where }) =>
+      where.account_id === 1 ? srcAccount : where.account_id === 2 ? dstAccount : null
+    );
 
     await assert.rejects(() => fetchTransaction(999, 100), {
       statusCode: 404,
@@ -439,6 +443,7 @@ describe("transaction validation, edits, deletions, transfers, and amortization"
     };
 
     const loggedPayloads = [];
+    mock.method(sequelize, "transaction", async (cb) => cb({}));
     mock.method(logger, "info", (obj) => loggedPayloads.push(obj));
     mock.method(Transaction, "findOne", async ({ where }) =>
       where.user_id === 9 && where.transaction_id === 77 ? storedRow : null

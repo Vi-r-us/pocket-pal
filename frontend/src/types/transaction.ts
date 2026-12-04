@@ -1,7 +1,9 @@
 import type { ApiEnvelope } from '@/types/api'
 import type { AccountType } from '@/types/account'
 
-export type TransactionType = "income" | "expense" | "savings"
+export type LedgerCategoryType = "income" | "expense" | "savings"
+
+export type TransactionType = LedgerCategoryType | "transfer" | "refund"
 
 export type SavingsMode = "allocate" | "transfer"
 
@@ -41,13 +43,14 @@ export const DEFAULT_ADVANCED_FILTERS: AdvancedFilterState = {
 export type TransactionAccount = {
   account_id: number
   name: string
+  type?: AccountType
   currency_code: string
 }
 
 export type TransactionCategoryGroup = {
   group_id: number
   name: string
-  type: TransactionType
+  type: LedgerCategoryType
   icon_key: string | null
 }
 
@@ -55,7 +58,7 @@ export type TransactionCategory = {
   category_id: number
   group_id: number
   name: string
-  type: TransactionType
+  type: LedgerCategoryType
   icon_key: string | null
   group: TransactionCategoryGroup | null
 }
@@ -156,12 +159,12 @@ export type CategoryFilterOption = {
   category_id: number
   group_id: number | null
   name: string
-  type: TransactionType
+  type: LedgerCategoryType
   icon_key?: string | null
   group?: {
     group_id: number
     name: string
-    type: TransactionType
+    type: LedgerCategoryType
     icon_key?: string | null
   } | null
   is_active?: boolean

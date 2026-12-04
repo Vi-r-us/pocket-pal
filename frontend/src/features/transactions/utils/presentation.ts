@@ -95,11 +95,20 @@ export const formatSignedMinorCurrency = (
   value: number | string,
   currency: string,
   type: TransactionType,
+  metadata?: Record<string, unknown> | null,
 ): string => {
   const magnitude = Math.abs(toMinorNumber(value))
   const formatted = formatMinorCurrency(magnitude, currency)
-  if (type === "income") return `+${formatted}`
+  if (type === "income" || type === "refund") return `+${formatted}`
   if (type === "expense") return `${MINUS_SIGN}${formatted}`
+  if (type === "transfer") {
+    const isInflow =
+      metadata?.transfer_role === "repayment_inflow" || metadata?.transfer_leg === "mirror"
+    const isOutflow =
+      metadata?.transfer_role === "repayment_outflow" || metadata?.transfer_leg === "primary"
+    if (isInflow) return `+${formatted}`
+    if (isOutflow) return `${MINUS_SIGN}${formatted}`
+  }
   return formatted
 }
 
@@ -182,7 +191,7 @@ export const computeCashFlowSparklinePoints = (
     currency: string
   }>,
 ): SparklinePaths | null => {
-  const cashFlowRows = rows.filter((row) => row.type !== "savings")
+  const cashFlowRows = rows.filter((row) => row.type !== "savings" && row.type !== "transfer")
   if (cashFlowRows.length < 2) return null
 
   const currencies = new Set(
@@ -197,7 +206,7 @@ export const computeCashFlowSparklinePoints = (
   const cumulative: number[] = [0]
   for (const row of chronological) {
     const delta =
-      row.type === "income"
+      row.type === "income" || row.type === "refund"
         ? Math.abs(toMinorNumber(row.amount_minor))
         : -Math.abs(toMinorNumber(row.amount_minor))
     cumulative.push(cumulative[cumulative.length - 1] + delta)
@@ -229,7 +238,17 @@ export const formatSourceLabel = (source: string): string => {
 
 export const getSavingsTransferBadgeLabel = (
   metadata: Record<string, unknown> | null | undefined,
+  type?: TransactionType,
 ): string | null => {
+  if (type === "refund") {
+    return metadata?.refund_of_transaction_id != null ? "Linked refund" : "Contra-expense"
+  }
+  if (type === "transfer" || metadata?.transfer_kind === "credit_card_repayment") {
+    if (metadata?.transfer_role === "repayment_outflow" || metadata?.transfer_leg === "primary") {
+      return "Card payment out"
+    }
+    return "Card payment in"
+  }
   if (!metadata || metadata.savings_mode !== "transfer") return null
   if (metadata.transfer_leg === "mirror") return "Transfer in"
   if (
