@@ -1,4 +1,5 @@
 import { getAmortizationGroupId } from "./amortizationTransaction.js";
+import { TRANSFER_KIND_CREDIT_CARD_REPAYMENT, TRANSFER_ROLE_REPAYMENT_OUTFLOW } from "./creditCardTransaction.js";
 import { getTransactionMetadata } from "./savingsTransaction.js";
 import { notesToPlainText } from "./transactionNotes.js";
 
@@ -24,12 +25,18 @@ const STRICT_NUMERIC_REGEX = /^-?\d+(?:\.\d+)?$/;
  * Format signed integer minor units into an exact decimal string using BigInt arithmetic
  * so large values never lose precision through floating-point division.
  */
-function formatCsvAmountExact(amountMinor, minorUnit = 2, type = "expense") {
+function formatCsvAmountExact(amountMinor, minorUnit = 2, type = "expense", metadata = null) {
   const normalizedMinorUnit = Number.isInteger(Number(minorUnit)) && Number(minorUnit) >= 0 ? Number(minorUnit) : 2;
   const raw = String(amountMinor ?? 0).trim();
   const parsed = /^-?\d+$/.test(raw) ? BigInt(raw) : 0n;
   const absVal = parsed < 0n ? -parsed : parsed;
-  const sign = String(type || "").toLowerCase() === "expense" && absVal > 0n ? "-" : "";
+  const normalizedType = String(type || "").toLowerCase();
+  const meta = getTransactionMetadata({ metadata });
+  const isOutflowTransfer =
+    normalizedType === "transfer" &&
+    (meta.transfer_role === TRANSFER_ROLE_REPAYMENT_OUTFLOW || meta.transfer_leg === "primary");
+  const isNegative = (normalizedType === "expense" || isOutflowTransfer) && absVal > 0n;
+  const sign = isNegative ? "-" : "";
 
   if (normalizedMinorUnit === 0) {
     return `${sign}${absVal.toString()}`;
@@ -72,6 +79,30 @@ function buildFinancialDetailSummary(row, accountNameMap = new Map()) {
   const details = [];
   const meta = getTransactionMetadata(row);
   const normalizedType = String(row.type || "").toLowerCase();
+
+  if (normalizedType === "transfer" && meta.transfer_kind === TRANSFER_KIND_CREDIT_CARD_REPAYMENT) {
+    if (meta.transfer_role === TRANSFER_ROLE_REPAYMENT_OUTFLOW) {
+      const cardName = meta.destination_account_id != null ? accountNameMap.get(Number(meta.destination_account_id)) : null;
+      details.push(
+        cardName
+          ? `Credit card repayment to ${cardName}`
+          : `Credit card repayment to Account #${meta.destination_account_id ?? ""}`.trim()
+      );
+    } else {
+      const sourceName = meta.source_account_id != null ? accountNameMap.get(Number(meta.source_account_id)) : null;
+      details.push(
+        sourceName
+          ? `Credit card repayment from ${sourceName}`
+          : `Credit card repayment from Account #${meta.source_account_id ?? ""}`.trim()
+      );
+    }
+  } else if (normalizedType === "refund") {
+    if (meta.refund_of_transaction_id != null) {
+      details.push(`Contra-expense refund (purchase #${meta.refund_of_transaction_id})`);
+    } else {
+      details.push("Contra-expense refund");
+    }
+  }
 
   if (normalizedType === "savings") {
     if (meta.savings_mode === "transfer") {
@@ -116,7 +147,7 @@ function serializeTransactionsToCsv(rows, { minorUnitByCurrency = new Map(), acc
       .toUpperCase();
     const minorUnit = minorUnitByCurrency.get(currencyCode) ?? 2;
     const { datePart, timePart } = formatUtcDateParts(row.timestamp);
-    const amountString = formatCsvAmountExact(row.amount_minor, minorUnit, row.type);
+    const amountString = formatCsvAmountExact(row.amount_minor, minorUnit, row.type, row.metadata);
     const plainNotes = row.notes ? notesToPlainText(row.notes) : "";
     const detailSummary = buildFinancialDetailSummary(row, accountNameMap);
 

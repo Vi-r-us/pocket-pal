@@ -1,5 +1,7 @@
 import Joi from "joi";
 import {
+  RESERVED_INTERNAL_METADATA_KEYS,
+  VALID_LEDGER_TRANSACTION_TYPES,
   VALID_TRANSACTION_TYPES,
   VALID_TRANSACTION_TYPE_INPUTS,
   VALID_TRANSACTION_SOURCES,
@@ -37,6 +39,19 @@ const optionalTransactionNotesSchema = Joi.alternatives()
     "any.custom": "{{#message}}",
   });
 
+const validateNoReservedMetadataKeys = (value, helpers) => {
+  if (value == null) return value;
+  const present = RESERVED_INTERNAL_METADATA_KEYS.filter((key) =>
+    Object.prototype.hasOwnProperty.call(value, key)
+  );
+  if (present.length > 0) {
+    return helpers.error("any.custom", {
+      message: `Reserved internal metadata keys cannot be set directly: ${present.join(", ")}`,
+    });
+  }
+  return value;
+};
+
 /** Schema for creating a transaction. Currency comes from account if not provided. */
 const createTransactionSchema = Joi.object({
   account_id: Joi.number().integer().positive().required().messages({
@@ -47,8 +62,11 @@ const createTransactionSchema = Joi.object({
     "number.base": "Category ID must be a number",
     "any.required": "Category ID is required",
   }),
-  amount_minor: Joi.number().integer().required().messages({
+  amount_minor: Joi.number().integer().positive().max(999999999999).required().messages({
     "number.base": "Amount (minor units) must be a number",
+    "number.integer": "Amount (minor units) must be an integer",
+    "number.positive": "Amount must be greater than zero",
+    "number.max": "Amount exceeds supported transaction limit",
     "any.required": "Amount is required",
   }),
   currency: Joi.string().trim().uppercase().length(3).optional().messages({
@@ -74,7 +92,9 @@ const createTransactionSchema = Joi.object({
     }),
   description: Joi.string().trim().allow("").optional(),
   notes: optionalTransactionNotesSchema,
-  metadata: Joi.object().optional(),
+  metadata: Joi.object().optional().custom(validateNoReservedMetadataKeys).messages({
+    "any.custom": "{{#message}}",
+  }),
   timestamp: Joi.date().iso().optional().messages({
     "date.format": "timestamp must be in ISO 8601 format (e.g. 2026-02-16 or 2026-02-16T10:30:00.000Z)",
   }),
@@ -152,10 +172,10 @@ const transactionFilterFields = {
   type: Joi.string()
     .lowercase()
     .trim()
-    .valid(...VALID_TRANSACTION_TYPE_INPUTS)
+    .valid(...VALID_LEDGER_TRANSACTION_TYPES)
     .optional()
     .messages({
-      "any.only": `Type must be one of: ${VALID_TRANSACTION_TYPES.join(", ")}`,
+      "any.only": `Type must be one of: ${VALID_LEDGER_TRANSACTION_TYPES.join(", ")}`,
     }),
   source: Joi.string()
     .lowercase()
@@ -239,8 +259,11 @@ const updateTransactionSchema = Joi.object({
   account_id: Joi.number().integer().positive().optional().messages({
     "number.base": "Account ID must be a number",
   }),
-  amount_minor: Joi.number().integer().optional().messages({
+  amount_minor: Joi.number().integer().positive().max(999999999999).optional().messages({
     "number.base": "Amount (minor units) must be a number",
+    "number.integer": "Amount (minor units) must be an integer",
+    "number.positive": "Amount must be greater than zero",
+    "number.max": "Amount exceeds supported transaction limit",
   }),
   currency: Joi.string().trim().uppercase().length(3).optional().messages({
     "string.length": "Currency code must be 3 characters",
@@ -248,14 +271,16 @@ const updateTransactionSchema = Joi.object({
   type: Joi.string()
     .lowercase()
     .trim()
-    .valid(...VALID_TRANSACTION_TYPE_INPUTS)
+    .valid(...VALID_LEDGER_TRANSACTION_TYPES)
     .optional()
     .messages({
-      "any.only": `Type must be one of: ${VALID_TRANSACTION_TYPES.join(", ")}`,
+      "any.only": `Type must be one of: ${VALID_LEDGER_TRANSACTION_TYPES.join(", ")}`,
     }),
   description: Joi.string().trim().allow("").optional(),
   notes: optionalTransactionNotesSchema,
-  metadata: Joi.object().optional(),
+  metadata: Joi.object().optional().custom(validateNoReservedMetadataKeys).messages({
+    "any.custom": "{{#message}}",
+  }),
   source: Joi.string()
     .lowercase()
     .trim()

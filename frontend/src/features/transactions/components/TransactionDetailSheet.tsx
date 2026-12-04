@@ -37,18 +37,24 @@ const TYPE_LABELS: Record<TransactionType, string> = {
   income: "Income",
   expense: "Expense",
   savings: "Savings",
+  transfer: "Repayment",
+  refund: "Refund",
 }
 
 const TYPE_PILL_CLASSES: Record<TransactionType, string> = {
   income: "v3-pill-income",
   expense: "v3-pill-expense",
   savings: "v3-pill-savings",
+  transfer: "border-stroke-strong bg-chip text-foreground",
+  refund: "v3-pill-income",
 }
 
 const TYPE_AMOUNT_CLASS: Record<TransactionType, string> = {
   income: "text-type-income",
   expense: "text-type-expense",
   savings: "text-type-savings",
+  transfer: "text-foreground",
+  refund: "text-type-income",
 }
 
 type TransactionDetailSheetProps = {
@@ -133,7 +139,10 @@ export const TransactionDetailSheet = ({
     )
   }
 
-  const transferBadge = getSavingsTransferBadgeLabel(transaction.raw_transaction.metadata)
+  const transferBadge = getSavingsTransferBadgeLabel(
+    transaction.raw_transaction.metadata,
+    transaction.type,
+  )
   const amortizationBadge = getAmortizationBadgeLabel(transaction.raw_transaction.metadata)
   const amortizationMeta = getAmortizationMeta(transaction.raw_transaction.metadata)
   const transferRelation = getTransferAccountRelationLabel(
@@ -145,6 +154,8 @@ export const TransactionDetailSheet = ({
   const displayTitle = transaction.description
   const notesValue = transaction.raw_transaction.notes
   const showNotes = hasNonEmptyNotes(notesValue)
+  const isSpecialCardEntry =
+    transaction.type === "transfer" || transaction.type === "refund"
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
@@ -188,6 +199,7 @@ export const TransactionDetailSheet = ({
               transaction.amount_minor,
               transaction.currency,
               transaction.type,
+              transaction.raw_transaction.metadata,
             )}
           </div>
 
@@ -275,11 +287,15 @@ export const TransactionDetailSheet = ({
             </div>
           ) : null}
 
-          {constraints.isMirrorLeg ? (
+          {constraints.isMirrorLeg || isSpecialCardEntry ? (
             <div className="mb-4 flex items-start gap-2 rounded-[12px] border border-stroke bg-chip px-3 py-2.5 text-[11px] leading-snug text-muted-foreground">
               <Info className="mt-0.5 size-3.5 shrink-0" aria-hidden />
               <span>
-                Managed via primary transfer. Edit the primary transaction to update amounts or accounts.
+                {transaction.type === "transfer"
+                  ? "Linked credit-card repayment pair. Deleting either leg reverses both accounts atomically."
+                  : transaction.type === "refund"
+                    ? "Contra-expense credit-card refund. Record new refunds in Accounts → Credit card center."
+                    : "Managed via primary transfer. Edit the primary transaction to update amounts or accounts."}
               </span>
             </div>
           ) : null}
@@ -288,8 +304,12 @@ export const TransactionDetailSheet = ({
             <Button
               type="button"
               variant="outline"
-              onClick={() => handleClone(transaction.raw_transaction)}
-              className="min-h-[44px] rounded-[11px] border-stroke-strong bg-raised text-xs font-semibold text-soft hover:text-foreground"
+              disabled={isSpecialCardEntry}
+              onClick={() => !isSpecialCardEntry && handleClone(transaction.raw_transaction)}
+              className={cn(
+                "min-h-[44px] rounded-[11px] border-stroke-strong bg-raised text-xs font-semibold text-soft hover:text-foreground",
+                isSpecialCardEntry && "cursor-not-allowed opacity-45",
+              )}
             >
               <Copy className="size-3.5" aria-hidden />
               Duplicate
@@ -317,12 +337,23 @@ export const TransactionDetailSheet = ({
           </Button>
           <Button
             type="button"
-            disabled={constraints.isMirrorLeg}
-            title={constraints.isMirrorLeg ? "Managed via primary transfer" : undefined}
-            onClick={() => handleEdit(transaction.raw_transaction)}
+            disabled={constraints.isMirrorLeg || isSpecialCardEntry}
+            title={
+              isSpecialCardEntry
+                ? "Repayments and refunds cannot be edited in the generic form"
+                : constraints.isMirrorLeg
+                  ? "Managed via primary transfer"
+                  : undefined
+            }
+            onClick={() =>
+              !constraints.isMirrorLeg &&
+              !isSpecialCardEntry &&
+              handleEdit(transaction.raw_transaction)
+            }
             className={cn(
               "v3-cta-primary min-h-[44px] rounded-[12px] text-xs font-bold",
-              constraints.isMirrorLeg && "cursor-not-allowed opacity-45",
+              (constraints.isMirrorLeg || isSpecialCardEntry) &&
+                "cursor-not-allowed opacity-45",
             )}
           >
             <Pencil className="size-3.5" aria-hidden />

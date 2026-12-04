@@ -218,11 +218,17 @@ describe("budgets v2 Phase 3 analytics, insights, comparison & deep-link helpers
 
     // Invalid params ignored safely
     const invalid = parseTransactionsUrlFilters(
-      "?category_id=abc&type=hacked&yyyy_mm=202613&date_from=2026-06-20&date_to=2026-06-01&transaction_id=-5",
+      "?account_id=-1&category_id=abc&type=hacked&yyyy_mm=202613&date_from=2026-06-20&date_to=2026-06-01&transaction_id=-5",
     )
     assert.equal(invalid.hasInitialFilters, false)
     assert.deepEqual(invalid.initialFilters, DEFAULT_ADVANCED_FILTERS)
     assert.deepEqual(invalid.initialPeriod, DEFAULT_PERIOD_FILTER)
     assert.equal(invalid.initialTransactionId, null)
+
+    // Account deep link hydrates account_id cleanly for View in Transactions
+    const fromAccount = parseTransactionsUrlFilters("?account_id=7")
+    assert.equal(fromAccount.hasInitialFilters, true)
+    assert.equal(fromAccount.initialFilters.account_id, "7")
+    assert.deepEqual(fromAccount.initialPeriod, DEFAULT_PERIOD_FILTER)
   })
 })

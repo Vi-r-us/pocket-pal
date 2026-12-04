@@ -30,12 +30,16 @@ const TYPE_LABELS: Record<TransactionType, string> = {
   income: "Income",
   expense: "Expense",
   savings: "Savings",
+  transfer: "Repayment",
+  refund: "Refund",
 }
 
 const TYPE_AMOUNT_CLASS: Record<TransactionType, string> = {
   income: "text-type-income",
   expense: "text-type-expense",
   savings: "text-type-savings",
+  transfer: "text-foreground",
+  refund: "text-type-income",
 }
 
 export type TransactionInspectorDetailsProps = {
@@ -55,7 +59,10 @@ export const TransactionInspectorDetails = ({
   onDelete,
   showEyebrow = true,
 }: TransactionInspectorDetailsProps) => {
-  const transferBadge = getSavingsTransferBadgeLabel(transaction.raw_transaction.metadata)
+  const transferBadge = getSavingsTransferBadgeLabel(
+    transaction.raw_transaction.metadata,
+    transaction.type,
+  )
   const amortizationBadge = getAmortizationBadgeLabel(transaction.raw_transaction.metadata)
   const amortizationMeta = getAmortizationMeta(transaction.raw_transaction.metadata)
   const transferRelation = getTransferAccountRelationLabel(
@@ -68,6 +75,8 @@ export const TransactionInspectorDetails = ({
   const notesValue = transaction.raw_transaction.notes
   const showNotes = hasNonEmptyNotes(notesValue)
   const isMirrorLeg = constraints.isMirrorLeg
+  const isSpecialCardEntry =
+    transaction.type === "transfer" || transaction.type === "refund"
 
   return (
     <>
@@ -106,6 +115,7 @@ export const TransactionInspectorDetails = ({
           transaction.amount_minor,
           transaction.currency,
           transaction.type,
+          transaction.raw_transaction.metadata,
         )}
       </div>
 
@@ -192,11 +202,15 @@ export const TransactionInspectorDetails = ({
         </div>
       ) : null}
 
-      {isMirrorLeg ? (
+      {isMirrorLeg || isSpecialCardEntry ? (
         <div className="mt-3 flex items-start gap-2 rounded-[12px] border border-stroke bg-chip px-3 py-2.5 text-[11px] leading-snug text-muted-foreground">
           <Info className="mt-0.5 size-3.5 shrink-0" aria-hidden />
           <span>
-            Managed via primary transfer. Edit the outgoing primary transfer to change details, or duplicate as a standalone transaction.
+            {transaction.type === "transfer"
+              ? "Linked credit-card repayment pair. Deleting either leg atomically reverses both accounts. Manage new payments in Accounts → Credit card center."
+              : transaction.type === "refund"
+                ? "Contra-expense credit-card refund. Delete to reverse if recorded incorrectly, or record new refunds from Accounts → Credit card center."
+                : "Managed via primary transfer. Edit the outgoing primary transfer to change details, or duplicate as a standalone transaction."}
           </span>
         </div>
       ) : null}
@@ -204,8 +218,13 @@ export const TransactionInspectorDetails = ({
       <div className="v3-inspector-action">
         <button
           type="button"
-          onClick={() => onClone(transaction.raw_transaction)}
-          className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-[12px] border border-stroke-strong bg-raised px-2 py-2.5 text-[11px] font-bold text-foreground transition-colors hover:bg-chip focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          onClick={() => !isSpecialCardEntry && onClone(transaction.raw_transaction)}
+          disabled={isSpecialCardEntry}
+          title={isSpecialCardEntry ? "Record repayments and refunds from Accounts" : undefined}
+          className={cn(
+            "inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-[12px] border border-stroke-strong bg-raised px-2 py-2.5 text-[11px] font-bold text-foreground transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+            isSpecialCardEntry ? "cursor-not-allowed opacity-45" : "hover:bg-chip",
+          )}
         >
           <Copy className="size-3.5" aria-hidden />
           Duplicate
@@ -213,12 +232,20 @@ export const TransactionInspectorDetails = ({
 
         <button
           type="button"
-          onClick={() => !isMirrorLeg && onEdit(transaction.raw_transaction)}
-          disabled={isMirrorLeg}
-          title={isMirrorLeg ? "Managed via primary transfer" : undefined}
+          onClick={() => !isMirrorLeg && !isSpecialCardEntry && onEdit(transaction.raw_transaction)}
+          disabled={isMirrorLeg || isSpecialCardEntry}
+          title={
+            isSpecialCardEntry
+              ? "Repayments and refunds cannot be edited in the generic form"
+              : isMirrorLeg
+                ? "Managed via primary transfer"
+                : undefined
+          }
           className={cn(
             "inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-[12px] bg-v3-accent px-2 py-2.5 text-[11px] font-bold text-v3-accent-foreground transition-opacity focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-            isMirrorLeg ? "cursor-not-allowed opacity-45" : "hover:opacity-90",
+            isMirrorLeg || isSpecialCardEntry
+              ? "cursor-not-allowed opacity-45"
+              : "hover:opacity-90",
           )}
         >
           <Pencil className="size-3.5" aria-hidden />

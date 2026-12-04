@@ -1,6 +1,7 @@
 import Joi from "joi";
 import { capitalizeTitleCase } from "../utils/sanitize.js";
 import { VALID_ACCOUNT_TYPES } from "../constants/constants.js";
+import { MAX_TRANSACTION_NOTES_RAW_LENGTH, normalizeAndValidateTransactionNotes } from "../utils/transactionNotes.js";
 
 /**
  * Joi custom type: normalizes string to title case (e.g. "my account" -> "My Account").
@@ -21,6 +22,9 @@ const fetchAccountsSchema = Joi.object({
     }),
   is_active: Joi.boolean().optional().messages({
     "boolean.base": "is_active must be true or false",
+  }),
+  include_in_net_worth: Joi.boolean().optional().messages({
+    "boolean.base": "include_in_net_worth must be true or false",
   }),
   q: Joi.string().trim().max(120).optional().messages({
     "string.max": "Search query must be at most 120 characters",
@@ -201,6 +205,124 @@ const accountIdQuerySchema = Joi.object({
   }),
 }).options({ convert: true });
 
+const optionalNotesField = Joi.alternatives()
+  .try(
+    Joi.valid(null),
+    Joi.string()
+      .allow("")
+      .max(MAX_TRANSACTION_NOTES_RAW_LENGTH)
+      .messages({ "string.max": `Notes must be at most ${MAX_TRANSACTION_NOTES_RAW_LENGTH} characters` })
+  )
+  .optional()
+  .custom((value, helpers) => {
+    if (value === null || value === "") return null;
+    const { canonical, error } = normalizeAndValidateTransactionNotes(value);
+    if (error) return helpers.error("any.custom", { message: error });
+    return canonical;
+  })
+  .messages({
+    "alternatives.types": "Notes must be a string or null",
+    "any.custom": "{{#message}}",
+  });
+
+const createRepaymentSchema = Joi.object({
+  source_account_id: Joi.number().integer().positive().required().messages({
+    "number.base": "Source account ID must be a number",
+    "number.integer": "Source account ID must be an integer",
+    "number.positive": "Source account ID must be positive",
+    "any.required": "Source funding account is required",
+  }),
+  amount_minor: Joi.number().integer().positive().max(999999999999).required().messages({
+    "number.base": "Repayment amount (minor units) must be a number",
+    "number.integer": "Repayment amount (minor units) must be an integer",
+    "number.positive": "Repayment amount must be greater than zero",
+    "number.max": "Repayment amount exceeds supported transaction limit",
+    "any.required": "Repayment amount is required",
+  }),
+  description: Joi.string().trim().max(500).allow("").optional(),
+  notes: optionalNotesField,
+  timestamp: Joi.date().iso().optional().messages({
+    "date.format": "timestamp must be in ISO 8601 format",
+  }),
+  accounting_date: Joi.date().iso().optional().allow(null).messages({
+    "date.format": "accounting_date must be an ISO date",
+  }),
+  allow_overpayment: Joi.boolean().optional().default(false),
+  allocation_mode: Joi.string()
+    .trim()
+    .lowercase()
+    .valid("auto_oldest", "statement", "unallocated")
+    .optional()
+    .default("auto_oldest")
+    .messages({
+      "any.only": "allocation_mode must be one of: auto_oldest, statement, unallocated",
+    }),
+  statement_id: Joi.number().integer().positive().optional().allow(null).messages({
+    "number.base": "statement_id must be a number",
+    "number.integer": "statement_id must be an integer",
+    "number.positive": "statement_id must be positive",
+  }),
+  idempotency_key: Joi.string().trim().min(1).max(128).optional(),
+})
+  .custom((value, helpers) => {
+    if (value.allocation_mode === "statement" && value.statement_id == null) {
+      return helpers.error("any.custom", {
+        message: "statement_id is required when allocation_mode is statement",
+      });
+    }
+    return value;
+  })
+  .messages({ "any.custom": "{{#message}}" })
+  .options({ convert: true });
+
+const createCardRefundSchema = Joi.object({
+  amount_minor: Joi.number().integer().positive().max(999999999999).required().messages({
+    "number.base": "Refund amount (minor units) must be a number",
+    "number.integer": "Refund amount (minor units) must be an integer",
+    "number.positive": "Refund amount must be greater than zero",
+    "number.max": "Refund amount exceeds supported transaction limit",
+    "any.required": "Refund amount is required",
+  }),
+  category_id: Joi.number().integer().positive().optional().allow(null).messages({
+    "number.base": "Category ID must be a number",
+    "number.integer": "Category ID must be an integer",
+    "number.positive": "Category ID must be positive",
+  }),
+  original_transaction_id: Joi.number().integer().positive().optional().allow(null).messages({
+    "number.base": "original_transaction_id must be a number",
+    "number.integer": "original_transaction_id must be an integer",
+    "number.positive": "original_transaction_id must be positive",
+  }),
+  refund_of_transaction_id: Joi.number().integer().positive().optional().allow(null).messages({
+    "number.base": "refund_of_transaction_id must be a number",
+    "number.integer": "refund_of_transaction_id must be an integer",
+    "number.positive": "refund_of_transaction_id must be positive",
+  }),
+  description: Joi.string().trim().max(500).allow("").optional(),
+  notes: optionalNotesField,
+  timestamp: Joi.date().iso().optional().messages({
+    "date.format": "timestamp must be in ISO 8601 format",
+  }),
+  accounting_date: Joi.date().iso().optional().allow(null).messages({
+    "date.format": "accounting_date must be an ISO date",
+  }),
+  idempotency_key: Joi.string().trim().min(1).max(128).optional(),
+})
+  .custom((value, helpers) => {
+    const linkedId = value.original_transaction_id ?? value.refund_of_transaction_id ?? null;
+    if (linkedId == null && value.category_id == null) {
+      return helpers.error("any.custom", {
+        message: "category_id is required when recording a standalone refund without original_transaction_id",
+      });
+    }
+    return {
+      ...value,
+      original_transaction_id: linkedId,
+    };
+  })
+  .messages({ "any.custom": "{{#message}}" })
+  .options({ convert: true });
+
 const validateFetchAccounts = (data) => {
   return fetchAccountsSchema.validate(data, { abortEarly: false });
 };
@@ -217,9 +339,19 @@ const validateAccountIdQuery = (data) => {
   return accountIdQuerySchema.validate(data, { abortEarly: false });
 };
 
+const validateCreateRepayment = (data) => {
+  return createRepaymentSchema.validate(data, { abortEarly: false });
+};
+
+const validateCreateCardRefund = (data) => {
+  return createCardRefundSchema.validate(data, { abortEarly: false });
+};
+
 export {
   validateFetchAccounts,
   validateCreateAccount,
   validateUpdateAccount,
   validateAccountIdQuery,
+  validateCreateRepayment,
+  validateCreateCardRefund,
 };

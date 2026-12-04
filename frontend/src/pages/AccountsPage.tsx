@@ -1,757 +1,1054 @@
-import { Hash, Landmark, Loader2, PiggyBank, RefreshCw, Wallet } from "lucide-react"
-import { type ColumnDef, type OnChangeFn, type SortingState } from "@tanstack/react-table"
-import { useEffect, useMemo, useState } from "react"
-import { MetricStatCard, type MetricTrend } from "@/components/cards/MetricStatCard"
-import { DataTableBase, DataTablePagination, DataTableToolbar } from "@/components/data-table"
-import { GridItem } from "@/components/layout/GridItem"
-import { AccountRowActions, CreateAccountModal, type AccountModalMode } from "@/features/accounts/components"
-import { Badge } from "@/components/ui/badge"
+import { useCallback, useEffect, useMemo, useState } from "react"
+import { useNavigate } from "react-router-dom"
+import {
+  keepPreviousData,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query"
+import { Eye, EyeOff, RefreshCw } from "lucide-react"
+import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
-import { Skeleton } from "@/components/ui/skeleton"
-import { APP_HEADER_PRIMARY_ACTION_EVENT, type AppHeaderPrimaryActionDetail } from "@/constants/headerActions"
+import {
+  APP_HEADER_PRIMARY_ACTION_EVENT,
+  type AppHeaderPrimaryActionDetail,
+} from "@/constants/headerActions"
+import { usePageHeaderControls } from "@/contexts/PageHeaderControlsContext"
+import {
+  AccountInspectorSheet,
+  AccountsDistributionCard,
+  AccountsFiltersSheet,
+  AccountStatusConfirmModal,
+  AccountsSummaryGrid,
+  AccountsWorkspace,
+  AccountWizardModal,
+  BalanceHistoryCard,
+  BillingInsightsStrip,
+  CardTransactionModal,
+  ConfirmReconcileModal,
+  CreditCardCenter,
+  MonthlyCardFlowSection,
+  PayCardSheet,
+  RecordStatementSheet,
+  StatementDetailSheet,
+  UpcomingDuesRibbon,
+  type AccountModalMode,
+  type CardTransactionKind,
+  type InspectorTab,
+  type ReconcileTarget,
+} from "@/features/accounts/components"
+import {
+  fetchBalanceHistoryAnalytics,
+  fetchSpendingVsRepaymentAnalytics,
+} from "@/features/accounts/api/analytics"
+import { fetchPortfolioBillingOverview } from "@/features/accounts/api/billing"
+import { fetchCreditCardSummary } from "@/features/accounts/api/creditCard"
+import {
+  DEFAULT_ACCOUNT_FILTERS,
+  type AccountActiveFilterChipKey,
+  type AccountFiltersState,
+  type AccountSortOption,
+  type AccountTypeFilter,
+  type AccountViewMode,
+} from "@/features/accounts/types"
+import {
+  buildAccountFilterChips,
+  buildAccountsWorkspaceQueryParams,
+  deriveAssetDistribution,
+  derivePortfolioMetrics,
+  filterAndSortAccounts,
+  formatAccountMinorCurrency,
+  getAccountAppliedFilterCount,
+  getAccountMinorExponent,
+  groupAccounts,
+} from "@/features/accounts/utils/portfolio"
+import { useMediaQuery } from "@/hooks/useMediaQuery"
 import { api } from "@/lib/api"
 import { getInlineErrorMessage } from "@/lib/errors/normalize"
 import { cn } from "@/lib/utils"
+import { usePrefsStore } from "@/stores/usePrefsStore"
 import type {
   AccountBalanceSyncAllResult,
   AccountBalanceSyncResult,
   AccountListItem,
-  AccountsListData,
-  AccountSortBy,
+  AccountType,
   ApiSuccess,
-  SortOrder,
+  BalanceHistoryRange,
+  CreditCardStatement,
 } from "@/types/account"
-import type { TransactionSummaryData } from "@/types/transaction"
-
-type CurrencyTotals = Map<string, { amountMinor: number; minorUnit: number }>
-
-const currencyFormatterCache = new Map<string, Intl.NumberFormat>()
-
-const getCurrencyFormatter = (currency: string) => {
-  const normalizedCurrency = currency.trim().toUpperCase() || "USD"
-  const cached = currencyFormatterCache.get(normalizedCurrency)
-  if (cached) return cached
-
-  try {
-    const formatter = new Intl.NumberFormat("en-IN", {
-      style: "currency",
-      currency: normalizedCurrency,
-      maximumFractionDigits: 2,
-    })
-    currencyFormatterCache.set(normalizedCurrency, formatter)
-    return formatter
-  } catch {
-    const fallback = new Intl.NumberFormat("en-IN", {
-      style: "currency",
-      currency: "USD",
-      maximumFractionDigits: 2,
-    })
-    currencyFormatterCache.set(normalizedCurrency, fallback)
-    return fallback
-  }
-}
-
-const toMinorNumber = (value: number | string) => {
-  if (typeof value === "number") return value
-  const parsed = Number(value)
-  return Number.isFinite(parsed) ? parsed : 0
-}
-
-const getSafeMinorUnit = (value: unknown) => {
-  if (typeof value !== "number" || !Number.isInteger(value)) return 2
-  if (value < 0 || value > 6) return 2
-  return value
-}
-
-const formatMinorAmount = (amountMinor: number, currencyCode: string, minorUnit = 2) => {
-  const divisor = 10 ** minorUnit
-  return getCurrencyFormatter(currencyCode).format(amountMinor / divisor)
-}
-
-const buildCurrencyTotals = (accounts: AccountListItem[], predicate: (account: AccountListItem) => boolean): CurrencyTotals => {
-  const totals: CurrencyTotals = new Map()
-
-  accounts.forEach((account) => {
-    if (!predicate(account)) return
-
-    const code = account.currency_code?.trim().toUpperCase()
-    if (!code) return
-
-    const nextAmount = toMinorNumber(account.balance_minor)
-    const minorUnit = getSafeMinorUnit(account.currency?.minor_unit)
-    const current = totals.get(code)
-
-    if (!current) {
-      totals.set(code, { amountMinor: nextAmount, minorUnit })
-      return
-    }
-
-    totals.set(code, {
-      amountMinor: current.amountMinor + nextAmount,
-      minorUnit: current.minorUnit,
-    })
-  })
-
-  return totals
-}
-
-const getSingleCurrencyCode = (totals: CurrencyTotals) => {
-  const codes = [...totals.keys()]
-  if (codes.length !== 1) return null
-  return codes[0]
-}
-
-const formatSingleCurrencyTotal = (totals: CurrencyTotals) => {
-  const code = getSingleCurrencyCode(totals)
-  if (!code) return "—"
-
-  const total = totals.get(code)
-  if (!total) return "—"
-
-  return formatMinorAmount(total.amountMinor, code, total.minorUnit)
-}
-
-const getCurrentMonthDateRange = () => {
-  const now = new Date()
-  const monthStart = new Date(now.getFullYear(), now.getMonth(), 1)
-  const monthEnd = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59, 999)
-
-  return {
-    date_from: monthStart.toISOString(),
-    date_to: monthEnd.toISOString(),
-  }
-}
-
-const AccountsMetricsLoading = () => {
-  return (
-    <>
-      {Array.from({ length: 4 }).map((_, index) => (
-        <GridItem key={index} span={12} mdSpan={6} lgSpan={3} fill>
-          <MetricStatCard
-            title={<Skeleton className="h-4 w-24" />}
-            value={<Skeleton className="h-8 w-32" />}
-            footer={<Skeleton className="h-3 w-28" />}
-          />
-        </GridItem>
-      ))}
-    </>
-  )
-}
-
-type AccountTableRow = AccountListItem
-type AccountCardsListProps = {
-  rows: AccountTableRow[]
-  isLoading: boolean
-  syncingAccountId: number | null
-  onEdit: (account: AccountListItem) => void
-  onToggleActive: (account: AccountListItem) => void
-  onSyncBalance: (account: AccountListItem) => void
-}
-
-const maskAccountNumber = (last4: string | null | undefined) => {
-  if (!last4) return "—"
-  return `•••• ${last4}`
-}
-
-const AccountCardsLoading = () => {
-  return (
-    <div className="space-y-3 lg:hidden">
-      {Array.from({ length: 3 }).map((_, index) => (
-        <Card key={index}>
-          <CardContent className="space-y-3 p-4">
-            <div className="flex items-center justify-between gap-3">
-              <Skeleton className="h-5 w-32" />
-              <Skeleton className="h-8 w-8 rounded-full" />
-            </div>
-            <Skeleton className="h-4 w-48" />
-            <div className="grid grid-cols-2 gap-3">
-              <Skeleton className="h-10 w-full" />
-              <Skeleton className="h-10 w-full" />
-              <Skeleton className="h-10 w-full" />
-              <Skeleton className="h-10 w-full" />
-            </div>
-          </CardContent>
-        </Card>
-      ))}
-    </div>
-  )
-}
-
-const AccountCardsList = ({
-  rows,
-  isLoading,
-  syncingAccountId,
-  onEdit,
-  onToggleActive,
-  onSyncBalance,
-}: AccountCardsListProps) => {
-  if (isLoading) {
-    return <AccountCardsLoading />
-  }
-
-  if (rows.length === 0) {
-    return (
-      <div className="rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground lg:hidden">
-        No accounts found.
-      </div>
-    )
-  }
-
-  return (
-    <div className="space-y-3 lg:hidden">
-      {rows.map((account) => {
-        const currencyCode = account.currency_code || "USD"
-        const minorUnit = getSafeMinorUnit(account.currency?.minor_unit)
-        const balanceLabel = formatMinorAmount(toMinorNumber(account.balance_minor), currencyCode, minorUnit)
-
-        return (
-          <Card key={account.account_id}>
-            <CardContent className="space-y-3 p-4">
-              <div className="flex items-start justify-between gap-3">
-                <div className="space-y-1">
-                  <p className="font-medium">{account.name}</p>
-                  <p className="text-xs text-muted-foreground">{account.institution_name || "No institution"}</p>
-                </div>
-                <AccountRowActions
-                  isActive={account.is_active}
-                  isSyncing={syncingAccountId === account.account_id}
-                  onEdit={() => onEdit(account)}
-                  onToggleActive={() => onToggleActive(account)}
-                  onSyncBalance={() => onSyncBalance(account)}
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-3 text-sm">
-                <div className="space-y-1">
-                  <p className="text-xs text-muted-foreground">Type</p>
-                  <p className="capitalize">{account.type.replace("_", " ")}</p>
-                </div>
-                <div className="space-y-1">
-                  <p className="text-xs text-muted-foreground">Account Number</p>
-                  <p>{maskAccountNumber(account.account_number_last4)}</p>
-                </div>
-                <div className="space-y-1">
-                  <p className="text-xs text-muted-foreground">Balance</p>
-                  <p className="tabular-nums">{balanceLabel}</p>
-                </div>
-              </div>
-
-              <div className="flex items-center justify-between">
-                <p className="text-xs text-muted-foreground">Status</p>
-                <Badge
-                  variant="outline"
-                  className={cn(
-                    "rounded-full",
-                    account.is_active
-                      ? "border-status-active/40 bg-status-active/10 text-status-active"
-                      : "border-muted-foreground/40 bg-muted text-muted-foreground"
-                  )}
-                >
-                  {account.is_active ? "Active" : "Inactive"}
-                </Badge>
-              </div>
-            </CardContent>
-          </Card>
-        )
-      })}
-    </div>
-  )
-}
-
-const mapSortBy = (sorting: SortingState): AccountSortBy | undefined => {
-  const activeSort = sorting[0]
-  if (!activeSort) return undefined
-
-  if (activeSort.id === "name") return "name"
-  if (activeSort.id === "type") return "type"
-  if (activeSort.id === "balance_minor") return "balance_minor"
-  return undefined
-}
-
-const mapSortOrder = (sorting: SortingState): SortOrder | undefined => {
-  const activeSort = sorting[0]
-  if (!activeSort) return undefined
-  return activeSort.desc ? "desc" : "asc"
-}
 
 export const AccountsPage = () => {
-  const [accountsForMetrics, setAccountsForMetrics] = useState<AccountListItem[]>([])
-  const [monthSummary, setMonthSummary] = useState<TransactionSummaryData | null>(null)
-  const [isMetricsLoading, setIsMetricsLoading] = useState(true)
-  const [metricsError, setMetricsError] = useState("")
-  const [tableRows, setTableRows] = useState<AccountTableRow[]>([])
-  const [isTableLoading, setIsTableLoading] = useState(true)
-  const [tableError, setTableError] = useState("")
-  const [page, setPage] = useState(1)
-  const [limit, setLimit] = useState(20)
-  const [total, setTotal] = useState(0)
-  const [totalPages, setTotalPages] = useState(0)
-  const [sorting, setSorting] = useState<SortingState>([])
-  const [refreshKey, setRefreshKey] = useState(0)
-  const [isAccountModalOpen, setIsAccountModalOpen] = useState(false)
-  const [accountModalMode, setAccountModalMode] = useState<AccountModalMode>("create")
-  const [accountUnderEdit, setAccountUnderEdit] = useState<AccountListItem | null>(null)
-  const [syncingAccountId, setSyncingAccountId] = useState<number | null>(null)
-  const [isSyncingAll, setIsSyncingAll] = useState(false)
-  const [syncMessage, setSyncMessage] = useState("")
+  const navigate = useNavigate()
+  const queryClient = useQueryClient()
+  const isMobileViewport = useMediaQuery("(max-width: 767px)")
 
-  const sortBy = useMemo(() => mapSortBy(sorting), [sorting])
-  const sortOrder = useMemo(() => mapSortOrder(sorting), [sorting])
+  const displayCurrency = usePrefsStore((state) => state.displayCurrency)
+  const hideAccountBalances = usePrefsStore(
+    (state) => state.hideAccountBalances,
+  )
+  const toggleHideAccountBalances = usePrefsStore(
+    (state) => state.toggleHideAccountBalances,
+  )
+  const accountViewMode = usePrefsStore((state) => state.accountViewMode)
+  const setAccountViewMode = usePrefsStore((state) => state.setAccountViewMode)
+
+  const [selectedCurrencyCode, setSelectedCurrencyCode] = useState<
+    string | null
+  >(null)
+  const [typeFilter, setTypeFilter] = useState<AccountTypeFilter>("all")
+  const [searchInput, setSearchInput] = useState("")
+  const [debouncedSearch, setDebouncedSearch] = useState("")
+  const [filters, setFilters] = useState<AccountFiltersState>(
+    DEFAULT_ACCOUNT_FILTERS,
+  )
+  const [page, setPage] = useState(1)
+  const [limit, setLimit] = useState(10)
+  const [mobileVisibleCount, setMobileVisibleCount] = useState(6)
+
+  const [isFilterSheetOpen, setIsFilterSheetOpen] = useState(false)
+  const [filterDrawerKey, setFilterDrawerKey] = useState(0)
+
+  const [selectedAccountId, setSelectedAccountId] = useState<number | null>(
+    null,
+  )
+  const [isInspectorOpen, setIsInspectorOpen] = useState(false)
+  const [inspectorTab, setInspectorTab] = useState<InspectorTab>("overview")
+  const [inspectorKey, setInspectorKey] = useState(0)
+
+  const [selectedCreditCardId, setSelectedCreditCardId] = useState<
+    number | null
+  >(null)
+  const [payCardTarget, setPayCardTarget] = useState<AccountListItem | null>(
+    null,
+  )
+  const [payCardTargetStatement, setPayCardTargetStatement] =
+    useState<CreditCardStatement | null>(null)
+  const [payCardOpen, setPayCardOpen] = useState(false)
+  const [payCardKey, setPayCardKey] = useState(0)
+
+  const [recordStatementCard, setRecordStatementCard] =
+    useState<AccountListItem | null>(null)
+  const [recordStatementMode, setRecordStatementMode] = useState<
+    "create" | "edit"
+  >("create")
+  const [statementToEdit, setStatementToEdit] =
+    useState<CreditCardStatement | null>(null)
+  const [recordStatementOpen, setRecordStatementOpen] = useState(false)
+  const [recordStatementKey, setRecordStatementKey] = useState(0)
+
+  const [detailStatementCard, setDetailStatementCard] =
+    useState<AccountListItem | null>(null)
+  const [detailStatementId, setDetailStatementId] = useState<number | null>(
+    null,
+  )
+  const [detailStatementOpen, setDetailStatementOpen] = useState(false)
+
+  const [flowMonths, setFlowMonths] = useState<3 | 6 | 12>(6)
+  const [flowCardId, setFlowCardId] = useState<number | null>(null)
+  const [historyScope, setHistoryScope] = useState<"portfolio" | "account">(
+    "portfolio",
+  )
+  const [historyAccountId, setHistoryAccountId] = useState<number | null>(null)
+  const [historyRange, setHistoryRange] = useState<BalanceHistoryRange>("3m")
+
+  const [cardTxTarget, setCardTxTarget] = useState<AccountListItem | null>(null)
+  const [cardTxKind, setCardTxKind] = useState<CardTransactionKind>("purchase")
+  const [cardTxOpen, setCardTxOpen] = useState(false)
+  const [cardTxKey, setCardTxKey] = useState(0)
+
+  const [wizardOpen, setWizardOpen] = useState(false)
+  const [wizardMode, setWizardMode] = useState<AccountModalMode>("create")
+  const [wizardDefaultType, setWizardDefaultType] =
+    useState<AccountType>("bank")
+  const [wizardAccount, setWizardAccount] = useState<AccountListItem | null>(
+    null,
+  )
+  const [wizardKey, setWizardKey] = useState(0)
+
+  const [statusTarget, setStatusTarget] = useState<AccountListItem | null>(null)
+  const [statusError, setStatusError] = useState("")
+
+  const [reconcileTarget, setReconcileTarget] =
+    useState<ReconcileTarget | null>(null)
+  const [reconcileError, setReconcileError] = useState("")
 
   useEffect(() => {
-    let isCurrent = true
+    const timer = window.setTimeout(() => {
+      setDebouncedSearch(searchInput)
+    }, 220)
+    return () => window.clearTimeout(timer)
+  }, [searchInput])
 
-    const fetchAccountMetrics = async () => {
-      setIsMetricsLoading(true)
-      setMetricsError("")
+  const portfolioQuery = useQuery({
+    queryKey: ["accounts", "portfolio"],
+    queryFn: async () => {
+      const response = await api.get<ApiSuccess<AccountListItem[]>>("/accounts")
+      return Array.isArray(response.data) ? response.data : []
+    },
+  })
 
-      const dateRange = getCurrentMonthDateRange()
-      const [accountsResult, summaryResult] = await Promise.allSettled([
-        api.get<ApiSuccess<AccountListItem[]>>("/accounts"),
-        api.get<ApiSuccess<TransactionSummaryData>>("/transactions/summary", { params: dateRange }),
-      ])
+  const workspaceServerParams = useMemo(
+    () =>
+      buildAccountsWorkspaceQueryParams({
+        typeFilter,
+        searchQuery: debouncedSearch,
+        filters,
+      }),
+    [debouncedSearch, filters, typeFilter],
+  )
 
-      if (!isCurrent) return
+  const workspaceQuery = useQuery({
+    queryKey: ["accounts", "workspace", workspaceServerParams],
+    queryFn: async () => {
+      const response = await api.get<ApiSuccess<AccountListItem[]>>(
+        "/accounts",
+        {
+          params: workspaceServerParams,
+        },
+      )
+      return Array.isArray(response.data) ? response.data : []
+    },
+    placeholderData: keepPreviousData,
+  })
 
-      if (accountsResult.status === "fulfilled") {
-        setAccountsForMetrics(accountsResult.value.data)
-      } else {
-        setAccountsForMetrics([])
-        setMetricsError(getInlineErrorMessage(accountsResult.reason, "Could not load account metrics"))
-      }
+  const portfolioAccounts = useMemo(
+    () => portfolioQuery.data ?? [],
+    [portfolioQuery.data],
+  )
 
-      if (summaryResult.status === "fulfilled") {
-        setMonthSummary(summaryResult.value.data)
-      } else {
-        setMonthSummary(null)
-      }
+  const creditCardAccounts = useMemo(
+    () => portfolioAccounts.filter((item) => item.type === "credit_card"),
+    [portfolioAccounts],
+  )
 
-      setIsMetricsLoading(false)
+  const activeCreditCard = useMemo(
+    () =>
+      (selectedCreditCardId !== null
+        ? creditCardAccounts.find(
+            (item) => item.account_id === selectedCreditCardId,
+          )
+        : null) ??
+      creditCardAccounts.find((item) => item.is_active) ??
+      creditCardAccounts[0] ??
+      null,
+    [creditCardAccounts, selectedCreditCardId],
+  )
+
+  const creditSummaryQuery = useQuery({
+    queryKey: ["accounts", "credit-summary", activeCreditCard?.account_id],
+    queryFn: () => fetchCreditCardSummary(activeCreditCard!.account_id),
+    enabled: Boolean(activeCreditCard?.account_id),
+  })
+
+  const workspaceSourceAccounts = useMemo(() => {
+    if (workspaceQuery.data) {
+      return workspaceQuery.data
     }
+    return portfolioAccounts
+  }, [portfolioAccounts, workspaceQuery.data])
 
-    fetchAccountMetrics()
+  const metrics = useMemo(
+    () =>
+      derivePortfolioMetrics(
+        portfolioAccounts,
+        selectedCurrencyCode,
+        displayCurrency,
+      ),
+    [displayCurrency, portfolioAccounts, selectedCurrencyCode],
+  )
 
-    return () => {
-      isCurrent = false
-    }
-  }, [refreshKey])
+  const billingOverviewQuery = useQuery({
+    queryKey: ["accounts", "billing-overview", metrics.scopedCurrencyCode],
+    queryFn: () => fetchPortfolioBillingOverview(metrics.scopedCurrencyCode),
+    enabled: portfolioAccounts.length > 0,
+  })
+
+  const spendingVsRepaymentQuery = useQuery({
+    queryKey: [
+      "accounts",
+      "analytics",
+      "spending-vs-repayment",
+      metrics.scopedCurrencyCode,
+      flowMonths,
+      flowCardId,
+    ],
+    queryFn: () =>
+      fetchSpendingVsRepaymentAnalytics({
+        currencyCode: metrics.scopedCurrencyCode,
+        months: flowMonths,
+        accountId: flowCardId,
+      }),
+    enabled: creditCardAccounts.length > 0,
+  })
+
+  const balanceHistoryQuery = useQuery({
+    queryKey: [
+      "accounts",
+      "analytics",
+      "balance-history",
+      historyScope,
+      historyAccountId,
+      metrics.scopedCurrencyCode,
+      historyRange,
+    ],
+    queryFn: () =>
+      fetchBalanceHistoryAnalytics({
+        scope: historyScope,
+        accountId: historyAccountId,
+        currencyCode: metrics.scopedCurrencyCode,
+        range: historyRange,
+      }),
+    enabled: portfolioAccounts.length > 0,
+  })
+
+  const payCardSummaryQuery = useQuery({
+    queryKey: ["accounts", "credit-summary", payCardTarget?.account_id],
+    queryFn: () => fetchCreditCardSummary(payCardTarget!.account_id),
+    enabled: payCardOpen && Boolean(payCardTarget?.account_id),
+  })
+
+  const distribution = useMemo(
+    () => deriveAssetDistribution(portfolioAccounts, metrics.scopedCurrencyCode),
+    [metrics.scopedCurrencyCode, portfolioAccounts],
+  )
+
+  const filteredAccounts = useMemo(
+    () =>
+      filterAndSortAccounts(workspaceSourceAccounts, {
+        typeFilter,
+        searchQuery: searchInput,
+        filters,
+      }),
+    [filters, searchInput, typeFilter, workspaceSourceAccounts],
+  )
+
+  const groupedBuckets = useMemo(
+    () => groupAccounts(filteredAccounts, filters.groupBy),
+    [filteredAccounts, filters.groupBy],
+  )
+
+  const appliedFilterCount = useMemo(
+    () => getAccountAppliedFilterCount(filters),
+    [filters],
+  )
+
+  const activeFilterChips = useMemo(
+    () =>
+      buildAccountFilterChips({
+        typeFilter,
+        searchQuery: searchInput,
+        filters,
+      }),
+    [filters, searchInput, typeFilter],
+  )
+
+  const inspectedAccount = useMemo(
+    () =>
+      selectedAccountId !== null
+        ? portfolioAccounts.find(
+            (account) => account.account_id === selectedAccountId,
+          ) ??
+          filteredAccounts.find(
+            (account) => account.account_id === selectedAccountId,
+          ) ??
+          null
+        : null,
+    [filteredAccounts, portfolioAccounts, selectedAccountId],
+  )
+
+  const invalidateRelatedCaches = useCallback(async () => {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["accounts"] }),
+      queryClient.invalidateQueries({ queryKey: ["transactions"] }),
+      queryClient.invalidateQueries({ queryKey: ["budgets"] }),
+    ])
+  }, [queryClient])
+
+  const handleOpenCreateWizard = useCallback((presetType: AccountType = "bank") => {
+    setIsInspectorOpen(false)
+    setWizardMode("create")
+    setWizardDefaultType(presetType)
+    setWizardAccount(null)
+    setWizardKey((current) => current + 1)
+    setWizardOpen(true)
+  }, [])
+
+  const handleOpenEditWizard = useCallback((account: AccountListItem) => {
+    setIsInspectorOpen(false)
+    setWizardMode("edit")
+    setWizardDefaultType(account.type)
+    setWizardAccount(account)
+    setWizardKey((current) => current + 1)
+    setWizardOpen(true)
+  }, [])
+
+  const handleOpenPayCard = useCallback(
+    (card: AccountListItem, targetStatement: CreditCardStatement | null = null) => {
+      setIsInspectorOpen(false)
+      setDetailStatementOpen(false)
+      setSelectedCreditCardId(card.account_id)
+      setPayCardTarget(card)
+      setPayCardTargetStatement(targetStatement ?? null)
+      setPayCardKey((current) => current + 1)
+      setPayCardOpen(true)
+    },
+    [],
+  )
+
+  const handleOpenRecordStatement = useCallback(
+    (card: AccountListItem, statement: CreditCardStatement | null = null) => {
+      setDetailStatementOpen(false)
+      setSelectedCreditCardId(card.account_id)
+      setRecordStatementCard(card)
+      setRecordStatementMode(statement ? "edit" : "create")
+      setStatementToEdit(statement)
+      setRecordStatementKey((current) => current + 1)
+      setRecordStatementOpen(true)
+    },
+    [],
+  )
+
+  const handleOpenViewStatement = useCallback(
+    (card: AccountListItem, statementIdOrObj: CreditCardStatement | number) => {
+      const stmtId =
+        typeof statementIdOrObj === "number"
+          ? statementIdOrObj
+          : statementIdOrObj.statement_id
+      setSelectedCreditCardId(card.account_id)
+      setDetailStatementCard(card)
+      setDetailStatementId(stmtId)
+      setDetailStatementOpen(true)
+    },
+    [],
+  )
+
+  const handleExploreMonthInTransactions = useCallback(
+    (yyyyMm: number, cardId?: number | null) => {
+      const params = new URLSearchParams({ yyyy_mm: String(yyyyMm) })
+      if (cardId) {
+        params.set("account_id", String(cardId))
+      }
+      navigate(`/transactions?${params.toString()}`)
+    },
+    [navigate],
+  )
+
+  const handleOpenCardTransaction = useCallback(
+    (card: AccountListItem, kind: CardTransactionKind) => {
+      setIsInspectorOpen(false)
+      setSelectedCreditCardId(card.account_id)
+      setCardTxTarget(card)
+      setCardTxKind(kind)
+      setCardTxKey((current) => current + 1)
+      setCardTxOpen(true)
+    },
+    [],
+  )
 
   useEffect(() => {
     const handleHeaderPrimaryAction = (event: Event) => {
       const customEvent = event as CustomEvent<AppHeaderPrimaryActionDetail>
-      if (customEvent.detail?.actionKey !== "create-account") {
-        return
+      if (customEvent.detail?.actionKey === "create-account") {
+        handleOpenCreateWizard()
       }
-      setAccountModalMode("create")
-      setAccountUnderEdit(null)
-      setIsAccountModalOpen(true)
     }
 
-    window.addEventListener(APP_HEADER_PRIMARY_ACTION_EVENT, handleHeaderPrimaryAction)
+    window.addEventListener(
+      APP_HEADER_PRIMARY_ACTION_EVENT,
+      handleHeaderPrimaryAction,
+    )
     return () => {
-      window.removeEventListener(APP_HEADER_PRIMARY_ACTION_EVENT, handleHeaderPrimaryAction)
+      window.removeEventListener(
+        APP_HEADER_PRIMARY_ACTION_EVENT,
+        handleHeaderPrimaryAction,
+      )
     }
+  }, [handleOpenCreateWizard])
+
+  const handleOpenReconcileAll = useCallback(() => {
+    setReconcileError("")
+    const activeAccounts = portfolioAccounts.filter((item) => item.is_active)
+    setReconcileTarget({
+      scope: "all",
+      activeCount: activeAccounts.length,
+      includesCreditCards: activeAccounts.some(
+        (item) => item.type === "credit_card",
+      ),
+    })
+  }, [portfolioAccounts])
+
+  const handleOpenReconcileSingle = useCallback((account: AccountListItem) => {
+    setReconcileError("")
+    setReconcileTarget({ scope: "single", account })
   }, [])
 
-  useEffect(() => {
-    let isCurrent = true
-
-    const fetchAccountsTable = async () => {
-      setIsTableLoading(true)
-      setTableError("")
-
-      try {
-        const params: Record<string, unknown> = { page, limit }
-        if (sortBy) params.sort_by = sortBy
-        if (sortOrder) params.sort_order = sortOrder
-
-        const response = await api.get<ApiSuccess<AccountsListData>>("/accounts", { params })
-        if (!isCurrent) return
-
-        setTableRows(response.data.items)
-        setTotal(response.data.total)
-        setTotalPages(response.data.totalPages)
-
-        if (response.data.page !== page) {
-          setPage(response.data.page)
-        }
-      } catch (error) {
-        if (!isCurrent) return
-        setTableRows([])
-        setTotal(0)
-        setTotalPages(0)
-        setTableError(getInlineErrorMessage(error, "Could not load accounts table"))
-      } finally {
-        if (isCurrent) setIsTableLoading(false)
-      }
-    }
-
-    fetchAccountsTable()
-    return () => {
-      isCurrent = false
-    }
-  }, [limit, page, refreshKey, sortBy, sortOrder])
-
-  const activeAccounts = useMemo(() => accountsForMetrics.filter((account) => account.is_active !== false), [accountsForMetrics])
-
-  const totalBalanceTotals = useMemo(() => buildCurrencyTotals(activeAccounts, () => true), [activeAccounts])
-  const savingsBalanceTotals = useMemo(
-    () => buildCurrencyTotals(activeAccounts, (account) => account.type === "savings"),
-    [activeAccounts]
+  const accountsHeaderControls = useMemo(
+    () => ({
+      toolbar: (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          aria-pressed={hideAccountBalances}
+          aria-label={
+            hideAccountBalances
+              ? "Show account balances"
+              : "Hide account balances"
+          }
+          title={
+            hideAccountBalances
+              ? "Show account balances"
+              : "Hide account balances"
+          }
+          onClick={toggleHideAccountBalances}
+          className={cn(
+            "h-9 gap-1.5 rounded-[12px] border-stroke-strong bg-glass px-3 text-xs font-semibold text-soft hover:bg-raised hover:text-foreground md:h-[39px] md:rounded-[13px]",
+            hideAccountBalances && "v4-filter-btn-active",
+          )}
+        >
+          {hideAccountBalances ? (
+            <EyeOff className="size-4 shrink-0" aria-hidden />
+          ) : (
+            <Eye className="size-4 shrink-0" aria-hidden />
+          )}
+          <span className="truncate">
+            {hideAccountBalances ? "Show balances" : "Hide balances"}
+          </span>
+        </Button>
+      ),
+      overflowActions: [
+        {
+          id: "reconcile-balances",
+          label: "Reconcile balances",
+          icon: RefreshCw,
+          onSelect: handleOpenReconcileAll,
+        },
+      ],
+    }),
+    [
+      handleOpenReconcileAll,
+      hideAccountBalances,
+      toggleHideAccountBalances,
+    ],
   )
-  const bankBalanceTotals = useMemo(
-    () => buildCurrencyTotals(activeAccounts, (account) => account.type === "bank"),
-    [activeAccounts]
-  )
 
-  const activeAccountsCount = activeAccounts.length
-  const savingsAccountsCount = activeAccounts.filter((account) => account.type === "savings").length
-  const bankAccountsCount = activeAccounts.filter((account) => account.type === "bank").length
+  usePageHeaderControls(accountsHeaderControls)
 
-  const totalBalanceCurrencyCode = getSingleCurrencyCode(totalBalanceTotals)
-  const totalBalanceValue = formatSingleCurrencyTotal(totalBalanceTotals)
-  const savingsValue = formatSingleCurrencyTotal(savingsBalanceTotals)
-  const bankValue = formatSingleCurrencyTotal(bankBalanceTotals)
-
-  const hasMixedAccountCurrencies = totalBalanceTotals.size > 1
-  const summaryCurrencyCode = monthSummary?.totals.currency_code ?? null
-  const hasMixedSummaryCurrencies = !summaryCurrencyCode && (monthSummary?.currency_breakdown.length ?? 0) > 1
-  const canUseSummaryCurrency =
-    !!totalBalanceCurrencyCode && !hasMixedSummaryCurrencies && (!summaryCurrencyCode || summaryCurrencyCode === totalBalanceCurrencyCode)
-
-  const totalBalanceMinor = totalBalanceCurrencyCode ? (totalBalanceTotals.get(totalBalanceCurrencyCode)?.amountMinor ?? 0) : 0
-  const currentMonthNetMinor = canUseSummaryCurrency ? (monthSummary?.totals.net_cash_flow_minor ?? 0) : null
-  const previousMonthBalanceMinor = currentMonthNetMinor === null ? null : totalBalanceMinor - currentMonthNetMinor
-
-  const totalBalanceTrend: MetricTrend | null = useMemo(() => {
-    if (previousMonthBalanceMinor === null) return null
-    if (previousMonthBalanceMinor === 0) {
-      if (totalBalanceMinor === 0) {
-        return { direction: "up", label: "0.0%" }
+  const reconcileMutation = useMutation({
+    mutationFn: async (target: ReconcileTarget) => {
+      if (target.scope === "all") {
+        const res = await api.post<ApiSuccess<AccountBalanceSyncAllResult>>(
+          "/accounts/sync-balances",
+        )
+        return { kind: "all" as const, data: res.data }
       }
-      return null
+      const res = await api.post<ApiSuccess<AccountBalanceSyncResult>>(
+        `/accounts/${target.account.account_id}/sync-balance`,
+      )
+      return {
+        kind: "single" as const,
+        account: target.account,
+        data: res.data,
+      }
+    },
+    onSuccess: async (outcome) => {
+      setReconcileTarget(null)
+      setReconcileError("")
+      await invalidateRelatedCaches()
+
+      if (outcome.kind === "all") {
+        const checked = outcome.data?.accounts_checked ?? 0
+        const adjusted = outcome.data?.accounts_adjusted ?? 0
+        toast.success(
+          adjusted > 0
+            ? `Reconciled ${checked} ${
+                checked === 1 ? "account" : "accounts"
+              } · ${adjusted} updated from recorded transactions`
+            : `Reconciled ${checked} ${
+                checked === 1 ? "account" : "accounts"
+              } · all match recorded transactions`,
+        )
+        return
+      }
+
+      const result = outcome.data
+      if (result?.adjusted) {
+        const minorUnit = getAccountMinorExponent(
+          outcome.account.currency_code,
+          outcome.account,
+        )
+        const updatedText = hideAccountBalances
+          ? "updated balance"
+          : formatAccountMinorCurrency(
+              result.computed_balance_minor,
+              outcome.account.currency_code,
+              minorUnit,
+            )
+        toast.success(
+          `${outcome.account.name} reconciled to ${updatedText} from recorded movements.`,
+        )
+      } else {
+        toast.success(
+          `${outcome.account.name} already matches its opening balance and recorded transactions.`,
+        )
+      }
+    },
+    onError: (error) => {
+      setReconcileError(
+        getInlineErrorMessage(error, "Could not reconcile account balances"),
+      )
+    },
+  })
+
+  const statusMutation = useMutation({
+    mutationFn: async (account: AccountListItem) => {
+      await api.patch(`/accounts/${account.account_id}`, {
+        is_active: !account.is_active,
+      })
+      return account
+    },
+    onSuccess: async (updatedAccount) => {
+      setStatusTarget(null)
+      setStatusError("")
+      await invalidateRelatedCaches()
+      toast.success(
+        updatedAccount.is_active
+          ? `${updatedAccount.name} deactivated`
+          : `${updatedAccount.name} activated`,
+      )
+    },
+    onError: (error) => {
+      setStatusError(
+        getInlineErrorMessage(error, "Could not update account status"),
+      )
+    },
+  })
+
+  const handleConfirmReconcile = () => {
+    if (!reconcileTarget || reconcileMutation.isPending) return
+    reconcileMutation.mutate(reconcileTarget)
+  }
+
+  const handleConfirmToggleStatus = () => {
+    if (!statusTarget || statusMutation.isPending) return
+    statusMutation.mutate(statusTarget)
+  }
+
+  const handleDistributionTypeSelect = (type: AccountType) => {
+    setTypeFilter(type)
+    setFilters((prev) => ({ ...prev, status: "active" }))
+    setPage(1)
+    setMobileVisibleCount(6)
+
+    const target = document.getElementById("accounts-workspace-section")
+    if (target && typeof target.scrollIntoView === "function") {
+      const reduceMotion =
+        typeof window !== "undefined" &&
+        window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
+      target.scrollIntoView({
+        behavior: reduceMotion ? "auto" : "smooth",
+        block: "start",
+      })
     }
+  }
 
-    const percentage = ((totalBalanceMinor - previousMonthBalanceMinor) / Math.abs(previousMonthBalanceMinor)) * 100
-    return {
-      direction: percentage >= 0 ? "up" : "down",
-      label: `${Math.abs(percentage).toFixed(1)}%`,
-    }
-  }, [previousMonthBalanceMinor, totalBalanceMinor])
+  const handleTypeFilterChange = (next: AccountTypeFilter) => {
+    setTypeFilter(next)
+    setPage(1)
+    setMobileVisibleCount(6)
+  }
 
-  const totalBalanceFooter = hasMixedAccountCurrencies
-    ? "Multiple account currencies, no FX conversion"
-    : totalBalanceTrend
-      ? "vs last month"
-      : "vs last month unavailable"
+  const handleSearchChange = (value: string) => {
+    setSearchInput(value)
+    setPage(1)
+    setMobileVisibleCount(6)
+  }
 
-  const handleTableSortingChange: OnChangeFn<SortingState> = (updater) => {
-    const nextSorting = typeof updater === "function" ? updater(sorting) : updater
-    setSorting(nextSorting)
+  const handleApplyFilters = (nextFilters: AccountFiltersState) => {
+    setFilters(nextFilters)
+    setPage(1)
+    setMobileVisibleCount(6)
+  }
+
+  const handleSortChange = (nextSort: AccountSortOption) => {
+    setFilters((prev) => ({ ...prev, sort: nextSort }))
     setPage(1)
   }
 
-  const handleTablePageChange = (nextPage: number) => {
-    const safePage = Math.max(nextPage, 1)
-    setPage(safePage)
-  }
-
-  const handleTableLimitChange = (nextLimit: number) => {
-    const safeLimit = Math.max(nextLimit, 1)
-    setLimit(safeLimit)
+  const handleRemoveChip = (key: AccountActiveFilterChipKey) => {
+    if (key === "type") setTypeFilter("all")
+    else if (key === "search") {
+      setSearchInput("")
+      setDebouncedSearch("")
+    } else if (key === "status") {
+      setFilters((prev) => ({ ...prev, status: DEFAULT_ACCOUNT_FILTERS.status }))
+    } else if (key === "includedInNetWorthOnly") {
+      setFilters((prev) => ({
+        ...prev,
+        includedInNetWorthOnly: DEFAULT_ACCOUNT_FILTERS.includedInNetWorthOnly,
+      }))
+    } else if (key === "groupBy") {
+      setFilters((prev) => ({ ...prev, groupBy: DEFAULT_ACCOUNT_FILTERS.groupBy }))
+    } else if (key === "sort") {
+      setFilters((prev) => ({ ...prev, sort: DEFAULT_ACCOUNT_FILTERS.sort }))
+    }
     setPage(1)
+    setMobileVisibleCount(6)
   }
 
-  const handleEditAccount = (account: AccountListItem) => {
-    setAccountModalMode("edit")
-    setAccountUnderEdit(account)
-    setIsAccountModalOpen(true)
+  const handleResetAllFilters = () => {
+    setTypeFilter("all")
+    setSearchInput("")
+    setDebouncedSearch("")
+    setFilters(DEFAULT_ACCOUNT_FILTERS)
+    setPage(1)
+    setMobileVisibleCount(6)
   }
 
-  const handleToggleActive = async (account: AccountListItem) => {
-    try {
-      await api.patch(`/accounts/${account.account_id}`, { is_active: !account.is_active })
-      setRefreshKey((value) => value + 1)
-    } catch (error) {
-      setTableError(getInlineErrorMessage(error, "Could not update account status"))
+  const handleInspectAccount = (
+    account: AccountListItem,
+    tab: InspectorTab = "overview",
+  ) => {
+    setSelectedAccountId(account.account_id)
+    setInspectorTab(tab)
+    setInspectorKey((current) => current + 1)
+    setIsInspectorOpen(true)
+  }
+
+  const handleRequestToggleActive = (account: AccountListItem) => {
+    setStatusError("")
+    setStatusTarget(account)
+  }
+
+  const handleViewInTransactions = (account: AccountListItem) => {
+    setIsInspectorOpen(false)
+    navigate(`/transactions?account_id=${account.account_id}`)
+  }
+
+  const handleWizardSaved = async (
+    savedAccount: AccountListItem | null,
+    mode: AccountModalMode,
+  ) => {
+    await invalidateRelatedCaches()
+    if (savedAccount) {
+      setSelectedAccountId(savedAccount.account_id)
     }
+    toast.success(mode === "edit" ? "Account updated" : "Account created")
   }
 
-  const formatSyncBalanceMessage = (account: AccountListItem, result: AccountBalanceSyncResult) => {
-    const currencyCode = account.currency_code || "USD"
-    const minorUnit = getSafeMinorUnit(account.currency?.minor_unit)
-    if (!result.adjusted) {
-      return `${account.name}: balance already accurate (${formatMinorAmount(result.computed_balance_minor, currencyCode, minorUnit)})`
-    }
-    return `${account.name}: ${formatMinorAmount(result.previous_balance_minor, currencyCode, minorUnit)} → ${formatMinorAmount(result.computed_balance_minor, currencyCode, minorUnit)}`
-  }
-
-  const handleSyncBalance = async (account: AccountListItem) => {
-    setSyncMessage("")
-    setTableError("")
-    setSyncingAccountId(account.account_id)
-
-    try {
-      const response = await api.post<ApiSuccess<AccountBalanceSyncResult>>(
-        `/accounts/${account.account_id}/sync-balance`,
+  const workspaceErrorMessage = workspaceQuery.isError
+    ? getInlineErrorMessage(
+        workspaceQuery.error,
+        "Could not fetch accounts",
       )
-      setSyncMessage(formatSyncBalanceMessage(account, response.data))
-      setRefreshKey((value) => value + 1)
-    } catch (error) {
-      setTableError(getInlineErrorMessage(error, "Could not sync account balance"))
-    } finally {
-      setSyncingAccountId(null)
-    }
-  }
+    : portfolioQuery.isError
+      ? getInlineErrorMessage(
+          portfolioQuery.error,
+          "Could not fetch accounts",
+        )
+      : ""
 
-  const handleSyncAllBalances = async () => {
-    setSyncMessage("")
-    setTableError("")
-    setIsSyncingAll(true)
-
-    try {
-      const response = await api.post<ApiSuccess<AccountBalanceSyncAllResult>>("/accounts/sync-balances")
-      const { accounts_checked, accounts_adjusted } = response.data
-      setSyncMessage(
-        `${accounts_checked} account${accounts_checked === 1 ? "" : "s"} checked, ${accounts_adjusted} adjusted`,
-      )
-      setRefreshKey((value) => value + 1)
-    } catch (error) {
-      setTableError(getInlineErrorMessage(error, "Could not sync account balances"))
-    } finally {
-      setIsSyncingAll(false)
-    }
-  }
-
-  const accountColumns: ColumnDef<AccountTableRow>[] = [
-      {
-        accessorKey: "name",
-        header: "Account",
-        enableSorting: true,
-        cell: ({ row }) => {
-          return (
-            <div className="min-w-[180px]">
-              <p className="font-medium">{row.original.name}</p>
-              <p className="text-xs text-muted-foreground">{row.original.institution_name || "No institution"}</p>
-            </div>
-          )
-        },
-      },
-      {
-        accessorKey: "type",
-        header: "Type",
-        enableSorting: true,
-        cell: ({ row }) => <span className="capitalize">{row.original.type.replace("_", " ")}</span>,
-      },
-      {
-        accessorKey: "account_number_last4",
-        header: "Account Number",
-        enableSorting: false,
-        cell: ({ row }) => <span>{maskAccountNumber(row.original.account_number_last4)}</span>,
-      },
-      {
-        accessorKey: "balance_minor",
-        header: "Balance",
-        enableSorting: true,
-        meta: { align: "right" },
-        cell: ({ row }) => {
-          const currencyCode = row.original.currency_code || "USD"
-          const minorUnit = getSafeMinorUnit(row.original.currency?.minor_unit)
-          return (
-            <span className="tabular-nums">
-              {formatMinorAmount(toMinorNumber(row.original.balance_minor), currencyCode, minorUnit)}
-            </span>
-          )
-        },
-      },
-      {
-        accessorKey: "is_active",
-        header: "Status",
-        enableSorting: false,
-        cell: ({ row }) => (
-          <Badge
-            variant="outline"
-            className={cn(
-              "rounded-full",
-              row.original.is_active
-                ? "border-status-active/40 bg-status-active/10 text-status-active"
-                : "border-muted-foreground/40 bg-muted text-muted-foreground"
-            )}
-          >
-            {row.original.is_active ? "Active" : "Inactive"}
-          </Badge>
-        ),
-      },
-      {
-        id: "actions",
-        header: "",
-        enableSorting: false,
-        cell: ({ row }) => {
-          return (
-            <AccountRowActions
-              isActive={row.original.is_active}
-              isSyncing={syncingAccountId === row.original.account_id || isSyncingAll}
-              onEdit={() => handleEditAccount(row.original)}
-              onToggleActive={() => handleToggleActive(row.original)}
-              onSyncBalance={() => handleSyncBalance(row.original)}
-            />
-          )
-        },
-      },
-    ]
-
-  if (isMetricsLoading) {
-    return (
-      <>
-        <AccountsMetricsLoading />
-        <GridItem span={12} fill>
-          <Card>
-            <CardContent className="space-y-4 p-6">
-              <Skeleton className="h-9 w-full" />
-              <Skeleton className="h-72 w-full" />
-            </CardContent>
-          </Card>
-        </GridItem>
-      </>
-    )
-  }
+  const reconcilingAccountId =
+    reconcileMutation.isPending && reconcileTarget?.scope === "single"
+      ? reconcileTarget.account.account_id
+      : null
 
   return (
-    <>
-      <CreateAccountModal
-        key={`${accountModalMode}-${accountUnderEdit?.account_id ?? "new"}-${isAccountModalOpen ? "open" : "closed"}`}
-        open={isAccountModalOpen}
-        onOpenChange={setIsAccountModalOpen}
-        mode={accountModalMode}
-        account={accountUnderEdit}
-        onSuccess={() => setRefreshKey((value) => value + 1)}
-      />
+    <div className="col-span-full flex flex-col gap-5 pb-8">
+      <div className="order-1">
+        <UpcomingDuesRibbon
+          overview={billingOverviewQuery.data}
+          hideBalances={hideAccountBalances}
+          onViewStatement={(statement) => {
+            const card = creditCardAccounts.find(
+              (c) => c.account_id === statement.account_id,
+            )
+            if (card) handleOpenViewStatement(card, statement)
+          }}
+          onPayStatement={(statement) => {
+            const card = creditCardAccounts.find(
+              (c) => c.account_id === statement.account_id,
+            )
+            if (card) handleOpenPayCard(card, statement)
+          }}
+        />
+      </div>
 
-      {metricsError ? (
-        <GridItem span={12} fill>
-          <Card className="border-destructive/40">
-            <CardContent className="space-y-2 p-6">
-              <p className="text-sm font-medium text-destructive">Could not load account metrics</p>
-              <p className="text-sm text-muted-foreground">{metricsError}</p>
-            </CardContent>
-          </Card>
-        </GridItem>
+      <div className="order-2">
+        <AccountsSummaryGrid
+          metrics={metrics}
+          isLoading={portfolioQuery.isLoading}
+          hideBalances={hideAccountBalances}
+          onSelectCurrency={setSelectedCurrencyCode}
+        />
+      </div>
+
+      <div className="order-4 md:order-3">
+        <CreditCardCenter
+          cards={creditCardAccounts}
+          selectedCard={activeCreditCard}
+          summaryData={creditSummaryQuery.data ?? null}
+          billingOverview={billingOverviewQuery.data ?? null}
+          isLoadingSummary={creditSummaryQuery.isLoading}
+          hideBalances={hideAccountBalances}
+          onSelectCard={(accountId) => setSelectedCreditCardId(accountId)}
+          onPayCard={handleOpenPayCard}
+          onRecordPurchase={(card) => handleOpenCardTransaction(card, "purchase")}
+          onRecordRefund={(card) => handleOpenCardTransaction(card, "refund")}
+          onInspectCard={(card, tab = "overview") =>
+            handleInspectAccount(card, tab)
+          }
+          onRecordStatement={(card) => handleOpenRecordStatement(card)}
+          onViewStatement={(card, stmt) => handleOpenViewStatement(card, stmt)}
+          onAddCreditCard={() => handleOpenCreateWizard("credit_card")}
+        />
+      </div>
+
+      <div id="accounts-workspace-section" className="order-3 md:order-4">
+        <AccountsWorkspace
+          filteredAccounts={filteredAccounts}
+          groupedBuckets={groupedBuckets}
+          totalAccountsCount={metrics.totalAccountsCount}
+          activeAccountsCount={metrics.activeAccountsCount}
+          isLoading={portfolioQuery.isLoading || workspaceQuery.isLoading}
+          errorMessage={workspaceErrorMessage}
+          typeFilter={typeFilter}
+          searchQuery={searchInput}
+          filters={filters}
+          viewMode={accountViewMode as AccountViewMode}
+          isMobileViewport={isMobileViewport}
+          appliedFilterCount={appliedFilterCount}
+          activeFilterChips={activeFilterChips}
+          isFilterDrawerOpen={isFilterSheetOpen}
+          selectedAccountId={selectedAccountId}
+          reconcilingAccountId={reconcilingAccountId}
+          hideBalances={hideAccountBalances}
+          page={page}
+          limit={limit}
+          mobileVisibleCount={mobileVisibleCount}
+          onTypeFilterChange={handleTypeFilterChange}
+          onSearchChange={handleSearchChange}
+          onViewModeChange={setAccountViewMode}
+          onOpenFilters={() => {
+            setFilterDrawerKey((current) => current + 1)
+            setIsFilterSheetOpen(true)
+          }}
+          onSortChange={handleSortChange}
+          onRemoveChip={handleRemoveChip}
+          onResetAllFilters={handleResetAllFilters}
+          onPageChange={setPage}
+          onLimitChange={(nextLimit) => {
+            setLimit(nextLimit)
+            setPage(1)
+          }}
+          onShowMoreMobile={() =>
+            setMobileVisibleCount((current) => current + 6)
+          }
+          onInspect={handleInspectAccount}
+          onEdit={handleOpenEditWizard}
+          onToggleActive={handleRequestToggleActive}
+          onReconcileBalance={handleOpenReconcileSingle}
+          onCreateAccount={handleOpenCreateWizard}
+          onRetry={() => {
+            void portfolioQuery.refetch()
+            void workspaceQuery.refetch()
+          }}
+        />
+      </div>
+
+      {creditCardAccounts.length > 0 ? (
+        <div className="order-5">
+          <MonthlyCardFlowSection
+            data={spendingVsRepaymentQuery.data}
+            isLoading={spendingVsRepaymentQuery.isLoading}
+            isError={spendingVsRepaymentQuery.isError}
+            months={flowMonths}
+            onMonthsChange={setFlowMonths}
+            selectedCardId={flowCardId}
+            onCardIdChange={setFlowCardId}
+            cards={creditCardAccounts}
+            hideBalances={hideAccountBalances}
+            onExploreMonthInTransactions={handleExploreMonthInTransactions}
+          />
+        </div>
       ) : null}
 
-      <GridItem span={12} mdSpan={6} lgSpan={3} fill>
-        <MetricStatCard
-          title="Total Balance"
-          value={totalBalanceValue}
-          footer={totalBalanceFooter}
-          trend={totalBalanceTrend ?? undefined}
-          badge={
-            !totalBalanceTrend ? (
-              <Badge variant="outline" className="rounded-full text-xs">
-                N/A
-              </Badge>
-            ) : undefined
+      <div className="order-6 grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <BalanceHistoryCard
+          data={balanceHistoryQuery.data}
+          isLoading={balanceHistoryQuery.isLoading}
+          isError={balanceHistoryQuery.isError}
+          scope={historyScope}
+          accountId={historyAccountId}
+          currencyCode={metrics.scopedCurrencyCode}
+          range={historyRange}
+          accounts={portfolioAccounts}
+          hideBalances={hideAccountBalances}
+          onScopeSelectionChange={(nextScope, nextId) => {
+            setHistoryScope(nextScope)
+            setHistoryAccountId(nextId)
+          }}
+          onRangeChange={setHistoryRange}
+          onReconcileBalances={handleOpenReconcileAll}
+        />
+
+        <AccountsDistributionCard
+          distribution={distribution}
+          hasMultiCurrencyPortfolio={metrics.scopeStatus === "multi"}
+          hideBalances={hideAccountBalances}
+          onSelectAccountType={handleDistributionTypeSelect}
+        />
+      </div>
+
+      {billingOverviewQuery.data?.insights?.length ? (
+        <div className="order-7">
+          <BillingInsightsStrip
+            insights={billingOverviewQuery.data.insights}
+            hideBalances={hideAccountBalances}
+            onInspectStatement={(accId, stmtId) => {
+              const card = creditCardAccounts.find((c) => c.account_id === accId)
+              if (card) handleOpenViewStatement(card, stmtId)
+            }}
+            onFocusCard={(accId) => {
+              const card = creditCardAccounts.find((c) => c.account_id === accId)
+              if (card) handleInspectAccount(card, "bills")
+            }}
+          />
+        </div>
+      ) : null}
+
+      <AccountsFiltersSheet
+        key={filterDrawerKey}
+        open={isFilterSheetOpen}
+        onOpenChange={setIsFilterSheetOpen}
+        appliedFilters={filters}
+        onApplyFilters={handleApplyFilters}
+      />
+
+      <AccountInspectorSheet
+        key={inspectorKey}
+        open={isInspectorOpen}
+        onOpenChange={setIsInspectorOpen}
+        account={inspectedAccount}
+        initialTab={inspectorTab}
+        isLoadingPortfolio={portfolioQuery.isLoading}
+        hideBalances={hideAccountBalances}
+        reconcilingAccountId={reconcilingAccountId}
+        onEdit={handleOpenEditWizard}
+        onToggleActive={handleRequestToggleActive}
+        onReconcileBalance={handleOpenReconcileSingle}
+        onViewInTransactions={handleViewInTransactions}
+        onPayCard={handleOpenPayCard}
+        onRecordPurchase={(card) => handleOpenCardTransaction(card, "purchase")}
+        onRecordRefund={(card) => handleOpenCardTransaction(card, "refund")}
+        onRecordStatement={(card) => handleOpenRecordStatement(card)}
+        onViewStatement={(card, stmt) => handleOpenViewStatement(card, stmt)}
+        onReversedRepayment={() => {
+          void invalidateRelatedCaches()
+        }}
+      />
+
+      <PayCardSheet
+        key={payCardKey}
+        open={payCardOpen}
+        onOpenChange={setPayCardOpen}
+        card={payCardTarget}
+        accounts={portfolioAccounts}
+        billingSummary={
+          payCardSummaryQuery.data?.billing_summary ??
+          (payCardTarget?.account_id === activeCreditCard?.account_id
+            ? creditSummaryQuery.data?.billing_summary
+            : null) ??
+          null
+        }
+        initialTargetStatement={payCardTargetStatement}
+        onCompleted={() => {
+          void invalidateRelatedCaches()
+        }}
+        onRefreshAccounts={() => {
+          void invalidateRelatedCaches()
+        }}
+        onViewActivity={(card) => handleInspectAccount(card, "activity")}
+      />
+
+      <RecordStatementSheet
+        key={recordStatementKey}
+        open={recordStatementOpen}
+        onOpenChange={setRecordStatementOpen}
+        card={recordStatementCard}
+        mode={recordStatementMode}
+        statementToEdit={statementToEdit}
+        onSaved={() => {
+          void invalidateRelatedCaches()
+        }}
+      />
+
+      <StatementDetailSheet
+        open={detailStatementOpen}
+        onOpenChange={setDetailStatementOpen}
+        card={detailStatementCard}
+        statementId={detailStatementId}
+        hideBalances={hideAccountBalances}
+        onPayStatement={(card, stmt) => handleOpenPayCard(card, stmt)}
+        onEditStatement={(card, stmt) => handleOpenRecordStatement(card, stmt)}
+        onDeletedStatement={() => {
+          void invalidateRelatedCaches()
+        }}
+      />
+
+      <CardTransactionModal
+        key={cardTxKey}
+        open={cardTxOpen}
+        onOpenChange={setCardTxOpen}
+        card={cardTxTarget}
+        initialKind={cardTxKind}
+        onCompleted={() => {
+          void invalidateRelatedCaches()
+          toast.success(
+            cardTxKind === "refund"
+              ? "Refund recorded · card debt reduced"
+              : "Card purchase recorded · counted as expense",
+          )
+        }}
+      />
+
+      <AccountWizardModal
+        key={wizardKey}
+        open={wizardOpen}
+        onOpenChange={setWizardOpen}
+        mode={wizardMode}
+        initialAccount={wizardAccount}
+        existingAccounts={portfolioAccounts}
+        preferredCurrencyCode={displayCurrency}
+        defaultAccountType={wizardDefaultType}
+        onSaved={handleWizardSaved}
+      />
+
+      <ConfirmReconcileModal
+        target={reconcileTarget}
+        isPending={reconcileMutation.isPending}
+        errorMessage={reconcileError}
+        onOpenChange={(open) => {
+          if (!open) {
+            setReconcileTarget(null)
+            setReconcileError("")
           }
-          icon={<Wallet aria-hidden />}
-        />
-      </GridItem>
+        }}
+        onConfirm={handleConfirmReconcile}
+      />
 
-      <GridItem span={12} mdSpan={6} lgSpan={3} fill>
-        <MetricStatCard
-          title="Savings"
-          value={savingsValue}
-          footer={savingsAccountsCount === 1 ? "1 active savings account" : `${savingsAccountsCount} active savings accounts`}
-          tone="savings"
-          icon={<PiggyBank aria-hidden />}
-        />
-      </GridItem>
-
-      <GridItem span={12} mdSpan={6} lgSpan={3} fill>
-        <MetricStatCard
-          title="Bank Accounts"
-          value={bankValue}
-          footer={bankAccountsCount === 1 ? "1 active bank account" : `${bankAccountsCount} active bank accounts`}
-          icon={<Landmark aria-hidden />}
-        />
-      </GridItem>
-
-      <GridItem span={12} mdSpan={6} lgSpan={3} fill>
-        <MetricStatCard
-          title="Active Accounts"
-          value={activeAccountsCount.toLocaleString("en-IN")}
-          footer="Currently enabled"
-          icon={<Hash aria-hidden />}
-        />
-      </GridItem>
-
-      <GridItem span={12} fill>
-        <Card>
-          <CardHeader>
-            <CardTitle>All Accounts</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <DataTableToolbar
-              rightSlot={
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={handleSyncAllBalances}
-                  disabled={isSyncingAll || syncingAccountId !== null || isTableLoading}
-                >
-                  {isSyncingAll ? (
-                    <>
-                      <Loader2 className="size-4 animate-spin" aria-hidden />
-                      Syncing...
-                    </>
-                  ) : (
-                    <>
-                      <RefreshCw className="size-4" aria-hidden />
-                      Sync all balances
-                    </>
-                  )}
-                </Button>
-              }
-            />
-
-            {syncMessage ? (
-              <p className="rounded-md border border-emerald-500/30 bg-emerald-500/5 px-3 py-2 text-sm text-emerald-800 dark:text-emerald-300">
-                {syncMessage}
-              </p>
-            ) : null}
-
-            {tableError ? <p className="text-sm text-destructive">{tableError}</p> : null}
-
-            <AccountCardsList
-              rows={tableRows}
-              isLoading={isTableLoading}
-              syncingAccountId={syncingAccountId}
-              onEdit={handleEditAccount}
-              onToggleActive={handleToggleActive}
-              onSyncBalance={handleSyncBalance}
-            />
-
-            <div className="hidden lg:block">
-              <DataTableBase
-                columns={accountColumns}
-                data={tableRows}
-                sorting={sorting}
-                onSortingChange={handleTableSortingChange}
-                isLoading={isTableLoading}
-                emptyMessage="No accounts found."
-              />
-            </div>
-            <DataTablePagination
-              page={page}
-              limit={limit}
-              total={total}
-              totalPages={totalPages}
-              onPageChange={handleTablePageChange}
-              onLimitChange={handleTableLimitChange}
-            />
-          </CardContent>
-        </Card>
-      </GridItem>
-    </>
+      <AccountStatusConfirmModal
+        account={statusTarget}
+        isPending={statusMutation.isPending}
+        errorMessage={statusError}
+        onOpenChange={(open) => {
+          if (!open) {
+            setStatusTarget(null)
+            setStatusError("")
+          }
+        }}
+        onConfirm={handleConfirmToggleStatus}
+      />
+    </div>
   )
 }

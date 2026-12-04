@@ -73,13 +73,13 @@ export const deriveBudgetTotals = (summary: BudgetSummaryData | null) => {
   )
   const expenseRemaining = toMinorNumber(
     summary?.sections?.expense.remaining_minor ??
-      summary?.totals.remaining_minor ??
-      0,
+    summary?.totals.remaining_minor ??
+    0,
   )
   const expenseUnbudgeted = toMinorNumber(
     summary?.sections?.expense.unbudgeted_actual_minor ??
-      summary?.totals.unbudgeted_spent_minor ??
-      0,
+    summary?.totals.unbudgeted_spent_minor ??
+    0,
   )
   const expenseUtilization =
     summary?.sections?.expense.utilization_percent ??
@@ -93,13 +93,13 @@ export const deriveBudgetTotals = (summary: BudgetSummaryData | null) => {
 
   const savingsPlanned = toMinorNumber(
     summary?.sections?.savings.planned_minor ??
-      (summary?.summaries ?? [])
-        .filter(
-          (item) =>
-            normalizeCategoryType(item.category_type ?? item.category?.type) ===
-            "savings",
-        )
-        .reduce((acc, item) => acc + Math.max(0, toMinorNumber(item.amount_minor)), 0),
+    (summary?.summaries ?? [])
+      .filter(
+        (item) =>
+          normalizeCategoryType(item.category_type ?? item.category?.type) ===
+          "savings",
+      )
+      .reduce((acc, item) => acc + Math.max(0, toMinorNumber(item.amount_minor)), 0),
   )
 
   const savingsActual = toMinorNumber(
@@ -573,6 +573,7 @@ export const parseTransactionsUrlFilters = (
   initialTransactionId: number | null
 } => {
   const params = new URLSearchParams(search)
+  const rawAccountId = params.get("account_id")?.trim() ?? ""
   const rawCategoryId = params.get("category_id")?.trim() ?? ""
   const rawType = params.get("type")?.trim().toLowerCase() ?? ""
   const rawYyyyMm = params.get("yyyy_mm")?.trim() ?? ""
@@ -580,6 +581,8 @@ export const parseTransactionsUrlFilters = (
   const rawDateTo = params.get("date_to")?.trim() ?? ""
   const rawTxId = params.get("transaction_id")?.trim() ?? ""
 
+  const validAccountId =
+    /^\d+$/.test(rawAccountId) && Number(rawAccountId) > 0 ? rawAccountId : ""
   const validCategoryId = /^\d+$/.test(rawCategoryId) && Number(rawCategoryId) > 0 ? rawCategoryId : ""
   const validType =
     rawType === "expense" || rawType === "income" || rawType === "savings"
@@ -602,11 +605,13 @@ export const parseTransactionsUrlFilters = (
 
   const initialFilters: AdvancedFilterState = {
     ...DEFAULT_ADVANCED_FILTERS,
+    account_id: validAccountId,
     category_id: validCategoryId,
     type: validType,
   }
 
   const hasInitialFilters =
+    Boolean(validAccountId) ||
     Boolean(validCategoryId) ||
     validType !== "all" ||
     initialPeriod.mode !== "all" ||

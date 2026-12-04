@@ -20,6 +20,8 @@ const TYPE_LABEL: Record<TransactionType, string> = {
   expense: "expense",
   income: "income",
   savings: "savings",
+  transfer: "repayment transfer",
+  refund: "refund",
 }
 
 type BulkCategoryDialogProps = {
@@ -57,9 +59,10 @@ export const BulkCategoryDialog = ({
     preview && preview.distinct_types.length === 1 ? preview.distinct_types[0] : null
 
   const compatibleCategories = useMemo(() => {
-    if (!effectiveType) return []
+    if (!effectiveType || effectiveType === "transfer") return []
+    const expectedCategoryType = effectiveType === "refund" ? "expense" : effectiveType
     return categoryOptions.filter(
-      (cat) => (cat.is_active ?? true) && cat.type === effectiveType,
+      (cat) => (cat.is_active ?? true) && cat.type === expectedCategoryType,
     )
   }, [categoryOptions, effectiveType])
 

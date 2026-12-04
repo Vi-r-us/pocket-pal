@@ -261,6 +261,8 @@ export const TransactionsFiltersSheet = ({
                       <SelectItem value="income">Income</SelectItem>
                       <SelectItem value="expense">Expense</SelectItem>
                       <SelectItem value="savings">Savings</SelectItem>
+                      <SelectItem value="refund">Refund</SelectItem>
+                      <SelectItem value="transfer">Repayment</SelectItem>
                     </SelectContent>
                   </Select>
                 </div>

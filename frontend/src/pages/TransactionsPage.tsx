@@ -93,6 +93,8 @@ const TYPE_LABELS: Record<TransactionType, string> = {
   income: "Income",
   expense: "Expense",
   savings: "Savings",
+  transfer: "Repayment",
+  refund: "Refund",
 }
 
 const TYPE_FILTER_OPTIONS: ReadonlyArray<SegmentedControlOption<TransactionTypeFilter>> = [
@@ -100,18 +102,24 @@ const TYPE_FILTER_OPTIONS: ReadonlyArray<SegmentedControlOption<TransactionTypeF
   { value: "income", label: "Income", ariaLabel: "Income transactions" },
   { value: "expense", label: "Expense", ariaLabel: "Expense transactions" },
   { value: "savings", label: "Savings", ariaLabel: "Savings transactions" },
+  { value: "refund", label: "Refund", ariaLabel: "Refund transactions" },
+  { value: "transfer", label: "Repay", ariaLabel: "Card repayment transfers" },
 ]
 
 const TYPE_PILL_CLASSES: Record<TransactionType, string> = {
   income: "v3-pill-income rounded-[7px]",
   expense: "v3-pill-expense rounded-[7px]",
   savings: "v3-pill-savings rounded-[7px]",
+  transfer: "border-stroke-strong bg-chip text-foreground rounded-[7px]",
+  refund: "v3-pill-income rounded-[7px]",
 }
 
 const TYPE_AMOUNT_TEXT_CLASSES: Record<TransactionType, string> = {
   income: "text-type-income",
   expense: "text-type-expense",
   savings: "text-type-savings",
+  transfer: "text-foreground",
+  refund: "text-type-income",
 }
 
 const mapTransactionRow = (transaction: TransactionListItem): TransactionTableRow => {
@@ -126,7 +134,10 @@ const mapTransactionRow = (transaction: TransactionListItem): TransactionTableRo
     source: transaction.source,
     account_name: transaction.account?.name || "Unassigned account",
     account_currency_code: transaction.account?.currency_code || null,
-    category_name: transaction.category?.name || "Uncategorized",
+    category_name:
+      transaction.type === "transfer"
+        ? "Credit card repayment"
+        : transaction.category?.name || "Uncategorized",
     category_icon_key: transaction.category?.icon_key || null,
     category_group_icon_key: transaction.category?.group?.icon_key || null,
     account_id: transaction.account?.account_id ?? null,
@@ -982,7 +993,10 @@ export const TransactionsPage = () => {
         header: "Type / Source",
         enableSorting: false,
         cell: ({ row }) => {
-          const transferBadge = getSavingsTransferBadgeLabel(row.original.raw_transaction.metadata)
+          const transferBadge = getSavingsTransferBadgeLabel(
+            row.original.raw_transaction.metadata,
+            row.original.type,
+          )
           const amortizationBadge = getAmortizationBadgeLabel(row.original.raw_transaction.metadata)
           return (
             <div className="flex min-w-[130px] flex-wrap items-center gap-1.5">
@@ -1025,6 +1039,7 @@ export const TransactionsPage = () => {
               row.original.amount_minor,
               row.original.currency,
               row.original.type,
+              row.original.raw_transaction.metadata,
             )}
           </span>
         ),

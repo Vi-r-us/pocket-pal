@@ -27,6 +27,11 @@
     "src/features/budgets/utils.ts",
     "src/features/budgets/budgetClone.ts",
     "src/features/budgets/types.ts",
+    "src/features/accounts/types.ts",
+    "src/features/accounts/utils/billing.ts",
+    "src/features/accounts/utils/creditCard.ts",
+    "src/features/accounts/utils/portfolio.ts",
+    "src/features/accounts/utils/wizard.ts",
     "src/types/**/*.ts",
     "tests/**/*.ts"
   ]

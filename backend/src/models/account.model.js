@@ -59,6 +59,9 @@ const defineAccountModel = (sequelize) => {
     Account.belongsTo(models.User, { foreignKey: "user_id", as: "user" });
     Account.belongsTo(models.Currency, { foreignKey: "currency_code", as: "currency" });
     Account.hasMany(models.Transaction, { foreignKey: "account_id", as: "transactions" });
+    if (models.CreditCardStatement) {
+      Account.hasMany(models.CreditCardStatement, { foreignKey: "account_id", as: "statements" });
+    }
   };
 
   return Account;

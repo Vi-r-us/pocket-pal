@@ -22,9 +22,13 @@ import { getOrFetchRate } from "./fx.service.js";
 import { createLog } from "./log.service.js";
 
 const BUDGET_SECTION_TYPES = ["expense", "income", "savings"];
-const EXPENSE_TYPE_INPUTS = VALID_TRANSACTION_TYPE_INPUTS.filter(
-  (type) => TRANSACTION_TYPE_NORMALIZATION_MAP[type] === "expense"
-);
+const EXPENSE_TYPE_INPUTS = [
+  ...VALID_TRANSACTION_TYPE_INPUTS.filter(
+    (type) => TRANSACTION_TYPE_NORMALIZATION_MAP[type] === "expense"
+  ),
+  "refund",
+];
+const BUDGET_LEDGER_TYPES = [...VALID_TRANSACTION_TYPE_INPUTS, "refund"];
 const DEFAULT_DRILLDOWN_LIMIT = 10;
 const MAX_DRILLDOWN_LIMIT = 50;
 
@@ -36,10 +40,14 @@ function normalizeBudgetType(rawType) {
   if (normalized === "income" || normalized === "savings" || normalized === "expense") {
     return normalized;
   }
+  if (normalized === "refund" || normalized === "transfer") {
+    return normalized;
+  }
   return "expense";
 }
 
 function getTypeInputsForBudgetType(budgetType) {
+  if (budgetType === "expense") return EXPENSE_TYPE_INPUTS;
   return VALID_TRANSACTION_TYPE_INPUTS.filter((type) => normalizeBudgetType(type) === budgetType);
 }
 
@@ -408,7 +416,7 @@ async function deleteBudgetCategory(userId, yyyyMm, categoryId) {
 function buildTransactionDateWindowWhere(userId, startDate, endDate, extraWhere = {}) {
   return {
     user_id: userId,
-    type: { [Op.in]: VALID_TRANSACTION_TYPE_INPUTS },
+    type: { [Op.in]: BUDGET_LEDGER_TYPES },
     ...extraWhere,
     [Op.and]: [
       sequelizeWhere(fn("COALESCE", col("accounting_date"), col("timestamp")), {
@@ -487,17 +495,24 @@ async function normalizeBudgetTransactions(
 ) {
   const normalized = [];
   for (const tx of transactions || []) {
-    const txType = normalizeBudgetType(tx.type);
-    if (txType === "savings" && !isPrimarySavingsContribution(tx)) {
+    const rawNormalizedType = normalizeBudgetType(tx.type);
+    if (rawNormalizedType === "transfer") {
+      continue;
+    }
+    if (rawNormalizedType === "savings" && !isPrimarySavingsContribution(tx)) {
       continue;
     }
     const curr = (tx.base_currency || targetCurrency || "").toUpperCase();
     const fxDate = resolveTxFxDate(tx, periodAsOfDate);
-    const convertedMinor = await convertFn(curr, Number(tx.amount_base_minor) || 0, fxDate);
+    const convertedBaseMinor = await convertFn(curr, Number(tx.amount_base_minor) || 0, fxDate);
+    const isContraRefund = rawNormalizedType === "refund";
+    const txType = isContraRefund ? "expense" : rawNormalizedType;
+    const convertedMinor = isContraRefund ? -Math.abs(convertedBaseMinor) : convertedBaseMinor;
     const effectiveDate = resolveEffectiveTxDate(tx, fallbackDate);
     normalized.push({
       ...tx,
       normalizedType: txType,
+      isContraRefund,
       convertedMinor,
       effectiveDate,
     });
@@ -902,13 +917,12 @@ async function buildPreviousMonthComparison(
 
   let previousActualMinor = 0;
   for (const tx of prevRawTransactions || []) {
+    const rawNormalized = normalizeBudgetType(tx.type);
+    if (rawNormalized === "transfer") continue;
     const curr = (tx.base_currency || comparisonCurrency || "").toUpperCase();
     const fxDate = resolveTxFxDate(tx, prevMeta.asOfDate);
-    previousActualMinor += await comparisonConverter(
-      curr,
-      Number(tx.amount_base_minor) || 0,
-      fxDate
-    );
+    const converted = await comparisonConverter(curr, Number(tx.amount_base_minor) || 0, fxDate);
+    previousActualMinor += rawNormalized === "refund" ? -Math.abs(converted) : converted;
   }
 
   const deltaMinor = currentWindowActualMinor - previousActualMinor;

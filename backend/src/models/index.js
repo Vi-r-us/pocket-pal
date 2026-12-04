@@ -11,6 +11,9 @@ import defineUserHiddenCategoryModel from "./userHiddenCategory.model.js";
 import defineBudgetPeriodModel from "./budgetPeriod.model.js";
 import defineBudgetModel from "./budget.model.js";
 import defineGoalModel from "./goal.model.js";
+import defineIdempotencyKeyModel from "./idempotencyKey.model.js";
+import defineCreditCardStatementModel from "./creditCardStatement.model.js";
+import defineCreditCardStatementAllocationModel from "./creditCardStatementAllocation.model.js";
 
 // sequelize
 //   .sync()
@@ -37,6 +40,9 @@ const UserHiddenCategory = defineUserHiddenCategoryModel(sequelize);
 const BudgetPeriod = defineBudgetPeriodModel(sequelize);
 const Budget = defineBudgetModel(sequelize);
 const Goal = defineGoalModel(sequelize);
+const IdempotencyKey = defineIdempotencyKeyModel(sequelize);
+const CreditCardStatement = defineCreditCardStatementModel(sequelize);
+const CreditCardStatementAllocation = defineCreditCardStatementAllocationModel(sequelize);
 
 // console.log('User model sequelize:', User === sequelize.models.User); // true
 // console.log('Sequelize models:', sequelize.models.User);
@@ -52,4 +58,20 @@ Object.keys(sequelize.models).forEach((modelName) => {
 });
 
 
-export { User, Log, Currency, FXRate, Account, Category, CategoryGroup, Transaction, UserHiddenCategory, BudgetPeriod, Budget, Goal };
+export {
+  User,
+  Log,
+  Currency,
+  FXRate,
+  Account,
+  Category,
+  CategoryGroup,
+  Transaction,
+  UserHiddenCategory,
+  BudgetPeriod,
+  Budget,
+  Goal,
+  IdempotencyKey,
+  CreditCardStatement,
+  CreditCardStatementAllocation,
+};
