@@ -2,7 +2,7 @@ import { Op } from "sequelize";
 import handleServerError from "../utils/handleServerError.js";
 import logger from "../utils/logger.js";
 import ApiError from "../utils/ApiError.js";
-import { Category, CategoryGroup, UserHiddenCategory } from "../models/index.js";
+import { Category, CategoryGroup, Goal, Transaction, UserHiddenCategory } from "../models/index.js";
 import { capitalizeTitleCase } from "../utils/sanitize.js";
 import { createLog } from "./log.service.js";
 
@@ -188,7 +188,14 @@ const updateCategory = async (userId, categoryId, updateData) => {
       category.name = capitalizeTitleCase(updateData.name);
     }
     if (updateData.type !== undefined) {
-      category.type = updateData.type.toLowerCase();
+      const nextType = updateData.type.toLowerCase();
+      if (nextType !== category.type) {
+        const linkedGoalCount = await Goal.count({ where: { category_id: categoryId } });
+        if (linkedGoalCount > 0) {
+          throw new ApiError(409, "Cannot change the type of a category linked to a goal");
+        }
+      }
+      category.type = nextType;
     }
     if (updateData.is_active !== undefined) {
       category.is_active = Boolean(updateData.is_active);
@@ -248,16 +255,23 @@ const deleteCategory = async (userId, categoryId) => {
       throw new ApiError(403, "System categories cannot be deleted");
     }
 
-    // TODO: Add transaction usage check
-    // const usageCount = await Transaction.count({
-    //   where: { category_id: categoryId },
-    // });
-    // if (usageCount > 0) {
-    //   throw new ApiError(
-    //     409,
-    //     "Category is in use by transactions. Disable it instead by setting is_active to false."
-    //   );
-    // }
+    const linkedGoalCount = await Goal.count({
+      where: { category_id: categoryId },
+    });
+    if (linkedGoalCount > 0) {
+      throw new ApiError(
+        409,
+        "Category is linked to a goal and cannot be deleted. Disable it instead by setting is_active to false."
+      );
+    }
+
+    const usageCount = await Transaction.count({
+      where: { category_id: categoryId },
+      paranoid: false,
+    });
+    if (usageCount > 0) {
+      throw new ApiError(409, "Category is in use by transactions. Disable it instead by setting is_active to false.");
+    }
 
     await category.destroy();
     logger.info({ userId, categoryId }, "Category deleted");
@@ -336,12 +350,4 @@ const unhideCategory = async (userId, categoryId) => {
   }
 };
 
-export {
-  fetchCategories,
-  fetchCategory,
-  createCategory,
-  updateCategory,
-  deleteCategory,
-  hideCategory,
-  unhideCategory,
-};
+export { fetchCategories, fetchCategory, createCategory, updateCategory, deleteCategory, hideCategory, unhideCategory };

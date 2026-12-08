@@ -23,6 +23,17 @@ export { getCurrencyMinorExponent, MAX_TRANSACTION_NOTES_VISIBLE_LENGTH }
 
 export type TransactionModalMode = "create" | "edit" | "clone"
 
+export type TransactionGoalContext = {
+  goalPublicId: string
+  goalName: string
+  categoryId: number
+  targetCurrency: string
+  remainingMinor: number
+  startDate: string
+  endDate: string | null
+  defaultSavingsMode?: SavingsMode
+}
+
 export type FormState = {
   type: TransactionType
   payee: string
@@ -642,8 +653,28 @@ const parseSavingsFormFields = (
 export const buildInitialFormState = (
   mode: TransactionModalMode,
   initialTransaction: TransactionListItem | null,
+  goalContext: TransactionGoalContext | null = null,
 ): FormState => {
   const now = new Date()
+
+  if (mode === "create" && goalContext) {
+    const initialSavingsMode: SavingsMode = goalContext.defaultSavingsMode ?? "allocate"
+    return {
+      type: "savings",
+      payee: "",
+      notes: "",
+      amountMajor: "",
+      dateValue: toDateString(now),
+      timeValue: toTimeString(now),
+      accountId: "",
+      categoryId: String(goalContext.categoryId),
+      savingsMode: initialSavingsMode,
+      destinationAccountId:
+        initialSavingsMode === "transfer" ? EXTERNAL_TRANSFER_DESTINATION_VALUE : "",
+      countTowardNextMonth: false,
+      amortizeMonths: "1",
+    }
+  }
 
   if (!initialTransaction || mode === "create") {
     return {
