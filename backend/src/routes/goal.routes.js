@@ -4,6 +4,7 @@ import {
   createGoal,
   listGoals,
   getGoal,
+  getGoalsAnalytics,
   updateGoal,
   deleteGoal,
 } from "../controllers/goal.controller.js";
@@ -11,6 +12,8 @@ import {
 const router = Router();
 
 router.route("/").post(verifyJWT, createGoal).get(verifyJWT, listGoals);
+
+router.get("/analytics", verifyJWT, getGoalsAnalytics);
 
 router
   .route("/:id")

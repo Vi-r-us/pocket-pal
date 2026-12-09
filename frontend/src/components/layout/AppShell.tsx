@@ -172,6 +172,11 @@ const pageHeaderPrimaryAction: Record<string, HeaderPrimaryAction> = {
     shortLabel: "Add",
     actionKey: "create-budget",
   },
+  "/goals": {
+    label: "New goal",
+    shortLabel: "New",
+    actionKey: "create-goal",
+  },
   "/settings/categories": {
     label: "Add Category Group",
     shortLabel: "Add",

@@ -42,6 +42,7 @@ import {
 import {
   hasNonEmptyNotes,
 } from "@/features/transactions/utils/noteMarkdown"
+import { isValidIsoDate } from "@/features/transactions/utils/periodAndFilters"
 import {
   formatMinorCurrency,
 } from "@/features/transactions/utils/presentation"
@@ -62,6 +63,7 @@ import {
   type FormErrors,
   type FormState,
   type TransactionEditConstraints,
+  type TransactionGoalContext,
   type TransactionModalMode,
 } from "@/features/transactions/utils/transactionForm"
 import { RichNotesContent } from "./RichNotesContent"
@@ -83,7 +85,7 @@ import {
   type TransactionType,
 } from "@/types/transaction"
 
-export type { TransactionModalMode }
+export type { TransactionGoalContext, TransactionModalMode }
 
 type CreateTransactionModalProps = {
   open: boolean
@@ -94,6 +96,7 @@ type CreateTransactionModalProps = {
   categoryOptions: CategoryFilterOption[]
   isLoadingOptions: boolean
   onCompleted: () => void
+  goalContext?: TransactionGoalContext | null
 }
 
 type Stage = "details" | "review"
@@ -108,13 +111,21 @@ const TYPE_AMOUNT_CLASSES: Record<TransactionType, string> = {
   refund: "text-type-income",
 }
 
-const getModalTitle = (mode: TransactionModalMode): string => {
+const getModalTitle = (
+  mode: TransactionModalMode,
+  isGoalFunding = false,
+): string => {
+  if (isGoalFunding) return "Add savings"
   if (mode === "edit") return "Edit transaction"
   if (mode === "clone") return "Clone transaction"
   return "New transaction"
 }
 
-const getSubmitLabel = (mode: TransactionModalMode): string => {
+const getSubmitLabel = (
+  mode: TransactionModalMode,
+  isGoalFunding = false,
+): string => {
+  if (isGoalFunding) return "Confirm savings"
   if (mode === "edit") return "Save Changes"
   if (mode === "clone") return "Create Clone"
   return "Save Transaction"
@@ -145,14 +156,16 @@ export const CreateTransactionModal = ({
   categoryOptions,
   isLoadingOptions,
   onCompleted,
+  goalContext = null,
 }: CreateTransactionModalProps) => {
   const isMobile = useMediaQuery("(max-width: 767px)")
+  const isGoalFunding = mode === "create" && Boolean(goalContext)
   const [stage, setStage] = useState<Stage>("details")
   const [form, setForm] = useState<FormState>(() =>
-    buildInitialFormState(mode, initialTransaction),
+    buildInitialFormState(mode, initialTransaction, goalContext),
   )
   const [showBudgetOptions, setShowBudgetOptions] = useState<boolean>(() => {
-    const initial = buildInitialFormState(mode, initialTransaction)
+    const initial = buildInitialFormState(mode, initialTransaction, goalContext)
     return initial.countTowardNextMonth || Number(initial.amortizeMonths) > 1
   })
   const [errors, setErrors] = useState<FormErrors>({})
@@ -163,7 +176,7 @@ export const CreateTransactionModal = ({
   const scrollContainerRef = useRef<HTMLDivElement | null>(null)
 
   const initialFormSnapshot = useMemo(
-    () => buildInitialFormState(mode, initialTransaction),
+    () => buildInitialFormState(mode, initialTransaction, goalContext),
     // Computed once per modal mount (`key={transactionModalKey}` remounts per open).
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [],
@@ -210,6 +223,14 @@ export const CreateTransactionModal = ({
     }
     return Array.from(groups.values())
   }, [filteredCategories])
+
+  const sourceAccountOptions = useMemo(() => {
+    if (!isGoalFunding) return accountOptions
+    return accountOptions.filter(
+      (account) =>
+        account.is_active !== false && account.type !== "credit_card",
+    )
+  }, [accountOptions, isGoalFunding])
 
   const selectedAccount = accountOptions.find(
     (account) => String(account.account_id) === form.accountId,
@@ -309,7 +330,7 @@ export const CreateTransactionModal = ({
   }
 
   const handleTypeChange = (nextType: TransactionType) => {
-    if (constraints.areCoreFinancialFieldsLocked) return
+    if (constraints.areCoreFinancialFieldsLocked || isGoalFunding) return
     const shouldClearCategory =
       !!form.categoryId &&
       !categoryOptions.some(
@@ -450,7 +471,11 @@ export const CreateTransactionModal = ({
             <button
               key={value}
               type="button"
-              disabled={constraints.areCoreFinancialFieldsLocked || isCardRestricted}
+              disabled={
+                constraints.areCoreFinancialFieldsLocked ||
+                isCardRestricted ||
+                isGoalFunding
+              }
               aria-pressed={isActive}
               onClick={() => handleTypeChange(value)}
               className={cn(
@@ -458,7 +483,9 @@ export const CreateTransactionModal = ({
                 isActive
                   ? "bg-raised text-foreground shadow-[0_4px_12px_rgba(0,0,0,0.16),inset_0_1px_rgba(255,255,255,0.12)]"
                   : "text-muted-foreground hover:text-foreground",
-                (constraints.areCoreFinancialFieldsLocked || isCardRestricted) &&
+                (constraints.areCoreFinancialFieldsLocked ||
+                  isCardRestricted ||
+                  isGoalFunding) &&
                   "cursor-not-allowed opacity-45",
               )}
             >
@@ -467,6 +494,45 @@ export const CreateTransactionModal = ({
           )
         })}
       </div>
+
+      {isGoalFunding && goalContext ? (
+        <div className="space-y-1.5 rounded-[14px] border border-[color-mix(in_srgb,var(--type-savings)_36%,var(--stroke))] bg-background-alt px-3.5 py-2.5 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-bold text-foreground">
+              Goal: {goalContext.goalName}
+            </span>
+            <span className="font-semibold text-type-savings tabular-nums">
+              {formatMinorCurrency(
+                goalContext.remainingMinor,
+                goalContext.targetCurrency,
+              )}{" "}
+              remaining ({goalContext.targetCurrency})
+            </span>
+          </div>
+          {!isLoadingOptions && sourceAccountOptions.length === 0 ? (
+            <p className="text-[11px] font-medium text-type-expense">
+              No active bank, cash, savings, or investment accounts are available
+              to fund savings. Create or activate a non-credit-card account first.
+            </p>
+          ) : null}
+          {selectedCurrencyCode &&
+          selectedCurrencyCode !== goalContext.targetCurrency.toUpperCase() ? (
+            <p className="text-[11px] text-soft">
+              Recorded in {selectedCurrencyCode}; converted into{" "}
+              {goalContext.targetCurrency.toUpperCase()} for goal progress using
+              posted FX rates.
+            </p>
+          ) : null}
+          {form.dateValue &&
+          isValidIsoDate(form.dateValue) &&
+          form.dateValue < goalContext.startDate ? (
+            <p className="text-[11px] font-medium text-warning">
+              Dates earlier than {goalContext.startDate} post to your ledger
+              normally, but will not count toward this goal&apos;s progress.
+            </p>
+          ) : null}
+        </div>
+      ) : null}
 
       {constraints.lockReason ? (
         <div className="flex items-start gap-2 rounded-[12px] border border-stroke bg-chip px-3 py-2 text-[11px] leading-snug text-muted-foreground">
@@ -588,7 +654,7 @@ export const CreateTransactionModal = ({
               />
             </SelectTrigger>
             <SelectContent>
-              {accountOptions.map((account) => (
+              {sourceAccountOptions.map((account) => (
                 <SelectItem key={account.account_id} value={String(account.account_id)}>
                   {account.name}
                   {account.currency_code ? ` (${account.currency_code})` : ""}
@@ -608,7 +674,11 @@ export const CreateTransactionModal = ({
           <Select
             surface="v4"
             value={form.categoryId || undefined}
-            disabled={constraints.areCoreFinancialFieldsLocked || isLoadingOptions}
+            disabled={
+              constraints.areCoreFinancialFieldsLocked ||
+              isLoadingOptions ||
+              isGoalFunding
+            }
             onValueChange={(value) => {
               setForm((prev) => ({ ...prev, categoryId: value }))
               setErrors((prev) => ({ ...prev, category_id: undefined }))
@@ -619,7 +689,8 @@ export const CreateTransactionModal = ({
               aria-invalid={errors.category_id ? true : undefined}
               className={cn(
                 errors.category_id && "border-destructive",
-                constraints.areCoreFinancialFieldsLocked && "opacity-60",
+                (constraints.areCoreFinancialFieldsLocked || isGoalFunding) &&
+                  "opacity-60",
               )}
             >
               <SelectValue
@@ -664,11 +735,15 @@ export const CreateTransactionModal = ({
         <Label htmlFor="tx-payee" className="text-xs font-semibold text-soft">
           Transaction title <span className="font-normal text-muted-foreground">(short & searchable)</span>
         </Label>
-        <Input
+          <Input
           id="tx-payee"
           type="text"
           maxLength={80}
-          placeholder="e.g. Groceries from Zepto"
+          placeholder={
+            isGoalFunding && goalContext
+              ? `e.g. Contribution toward ${goalContext.goalName}`
+              : "e.g. Groceries from Zepto"
+          }
           value={form.payee}
           onChange={(event) => setForm((prev) => ({ ...prev, payee: event.target.value }))}
           className="h-11 sm:h-10 scroll-mb-28 rounded-[12px] border-stroke-strong bg-background-alt px-3 text-sm text-foreground"
@@ -979,6 +1054,9 @@ export const CreateTransactionModal = ({
 
       <div className="rounded-[16px] border border-stroke bg-background-alt px-4 py-1">
         {[
+          ...(isGoalFunding && goalContext
+            ? [{ label: "Goal", value: `${goalContext.goalName} (${goalContext.targetCurrency})` }]
+            : []),
           {
             label: "Mode",
             value:
@@ -1085,7 +1163,7 @@ export const CreateTransactionModal = ({
           </span>
           <div className="min-w-0">
             <h2 className="truncate text-[17px] font-bold tracking-[-0.03em] text-foreground">
-              {getModalTitle(mode)}
+              {getModalTitle(mode, isGoalFunding)}
             </h2>
             <p className="text-[10px] font-semibold text-muted-foreground">
               Step {stage === "details" ? "1" : "2"} of 2
@@ -1224,7 +1302,7 @@ export const CreateTransactionModal = ({
                 Saving…
               </>
             ) : (
-              getSubmitLabel(mode)
+              getSubmitLabel(mode, isGoalFunding)
             )}
           </Button>
         </>
@@ -1308,7 +1386,7 @@ export const CreateTransactionModal = ({
             }}
             className="v3-filter-drawer flex data-[side=bottom]:h-[91dvh] max-h-[91dvh] w-full !max-w-full flex-col gap-0 rounded-t-[28px] rounded-b-none border-x-0 border-b-0 border-t border-stroke-strong bg-transparent p-0 text-foreground"
           >
-            <SheetTitle className="sr-only">{getModalTitle(mode)}</SheetTitle>
+            <SheetTitle className="sr-only">{getModalTitle(mode, isGoalFunding)}</SheetTitle>
             <SheetDescription className="sr-only">
               Two-stage transaction details and review sheet.
             </SheetDescription>
@@ -1359,7 +1437,7 @@ export const CreateTransactionModal = ({
           }}
           className="v3-modal-glass flex max-h-[88dvh] w-[calc(100%-2rem)] sm:max-w-[540px] xl:max-w-[560px] flex-col gap-0 overflow-hidden rounded-[28px] border border-stroke-strong bg-transparent p-0 text-foreground shadow-[0_28px_90px_rgba(0,0,0,0.45)] ring-0"
         >
-          <DialogTitle className="sr-only">{getModalTitle(mode)}</DialogTitle>
+          <DialogTitle className="sr-only">{getModalTitle(mode, isGoalFunding)}</DialogTitle>
           <DialogDescription className="sr-only">
             Two-stage transaction details and review modal.
           </DialogDescription>

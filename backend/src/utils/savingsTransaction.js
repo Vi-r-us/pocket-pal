@@ -17,6 +17,19 @@ export function getSavingsMode(metadata, fallback = "allocate") {
   return fallback;
 }
 
+/**
+ * Strict explicit savings-mode classification for analytics and mix reporting.
+ * Unlike getSavingsMode(), missing or unrecognized metadata returns "unclassified"
+ * instead of silently categorizing legacy entries as "allocate".
+ */
+export function resolveExplicitSavingsMode(txOrMetadata) {
+  const meta =
+    txOrMetadata?.savings_mode != null ? txOrMetadata : getTransactionMetadata(txOrMetadata);
+  if (meta.savings_mode === "transfer") return "transfer";
+  if (meta.savings_mode === "allocate") return "allocate";
+  return "unclassified";
+}
+
 /** Exclude mirror legs from budget / goal / summary savings totals. */
 export function isPrimarySavingsContribution(tx) {
   const metadata = getTransactionMetadata(tx);

@@ -32,6 +32,15 @@
     "src/features/accounts/utils/creditCard.ts",
     "src/features/accounts/utils/portfolio.ts",
     "src/features/accounts/utils/wizard.ts",
+    "src/constants/goalIconAllowlist.ts",
+    "src/features/goals/types.ts",
+    "src/features/goals/utils/goalsPresentation.ts",
+    "src/features/goals/utils/goalsSummary.ts",
+    "src/features/goals/utils/goalsFilters.ts",
+    "src/features/goals/utils/goalForm.ts",
+    "src/features/goals/utils/goalsAnalytics.ts",
+    "src/features/goals/utils/goalsPlanner.ts",
+    "src/features/goals/utils/goalsInsights.ts",
     "src/types/**/*.ts",
     "tests/**/*.ts"
   ]

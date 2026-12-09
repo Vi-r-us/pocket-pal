@@ -3,6 +3,7 @@ import {
   createGoal as createGoalService,
   listGoals as listGoalsService,
   getGoalDetail as getGoalDetailService,
+  getGoalAnalytics as getGoalAnalyticsService,
   updateGoal as updateGoalService,
   deleteGoal as deleteGoalService,
 } from "../services/goal.service.js";
@@ -12,6 +13,7 @@ import {
   validateGoalIdParam,
   validateCreateGoal,
   validateUpdateGoal,
+  validateGoalAnalyticsQuery,
 } from "../validators/goal.validation.js";
 
 /**
@@ -71,7 +73,7 @@ const getGoal = asyncHandler(async (req, res) => {
 
 /**
  * PATCH /goals/:id
- * Update name, target_amount_minor, target_currency, end_date, status.
+ * Update name, target_amount_minor, target_currency, end_date, priority, monthly_plan_minor, icon_key, status.
  */
 const updateGoal = asyncHandler(async (req, res) => {
   const userId = req.user.user_id;
@@ -120,4 +122,21 @@ const deleteGoal = asyncHandler(async (req, res) => {
   return res.status(200).json(new ApiResponse(200, null, "Goal archived successfully"));
 });
 
-export { createGoal, listGoals, getGoal, updateGoal, deleteGoal };
+/**
+ * GET /goals/analytics
+ * Historical Savings Pace, 6M/12M Monthly Contributions, and Funding Mix analytics.
+ */
+const getGoalsAnalytics = asyncHandler(async (req, res) => {
+  const userId = req.user.user_id;
+
+  const { error, value } = validateGoalAnalyticsQuery(req.query);
+  if (error) {
+    const messages = error.details.map((d) => d.message).join(", ");
+    throw new ApiError(400, `Validation error: ${messages}`);
+  }
+
+  const analytics = await getGoalAnalyticsService(userId, value);
+  return res.status(200).json(new ApiResponse(200, analytics, "Goal analytics fetched successfully"));
+});
+
+export { createGoal, listGoals, getGoal, getGoalsAnalytics, updateGoal, deleteGoal };

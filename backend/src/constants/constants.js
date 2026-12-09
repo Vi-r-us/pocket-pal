@@ -44,5 +44,7 @@ export const VALID_TRANSACTION_SOURCES = ["manual", "recurring", "transfer", "ex
 // Budget FX conversion policy: "period_end" (use last day of month) or "transaction_date"
 export const BUDGET_FX_AS_OF = process.env.BUDGET_FX_AS_OF || "period_end";
 
-// Goal statuses
+// Goal statuses, priorities, and derived health states
 export const GOAL_STATUSES = ["active", "archived"];
+export const GOAL_PRIORITIES = ["high", "medium", "low"];
+export const GOAL_HEALTH_STATUSES = ["completed", "on_track", "needs_attention", "not_started", "archived"];

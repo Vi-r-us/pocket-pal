@@ -57,14 +57,8 @@ describe("database migrations and seeders structural contracts", () => {
     const upQueries = [];
     const downQueries = [];
 
-    await migration.up(
-      { sequelize: { query: async (sql) => upQueries.push(sql) } },
-      {}
-    );
-    await migration.down(
-      { sequelize: { query: async (sql) => downQueries.push(sql) } },
-      {}
-    );
+    await migration.up({ sequelize: { query: async (sql) => upQueries.push(sql) } }, {});
+    await migration.down({ sequelize: { query: async (sql) => downQueries.push(sql) } }, {});
 
     const joinedUp = upQueries.join("\n");
     assert.match(joinedUp, /ADD COLUMN IF NOT EXISTS accounting_date DATE/i);
@@ -96,6 +90,36 @@ describe("database migrations and seeders structural contracts", () => {
     const allocDropIdx = joinedDown.indexOf("DROP TABLE IF EXISTS credit_card_statement_allocations");
     const stmtDropIdx = joinedDown.indexOf("DROP TABLE IF EXISTS credit_card_statements");
     assert.ok(allocDropIdx >= 0 && stmtDropIdx > allocDropIdx, "Must drop allocations before statements");
+  });
+
+  it("ensures Goals Phase 1 migration extends goals safely without rewriting history and rolls back cleanly", async () => {
+    const migration = require(path.join(migrationsDir, "20261208000000-extend-goals-foundation.cjs"));
+    const upQueries = [];
+    const downQueries = [];
+
+    await migration.up({ sequelize: { query: async (sql) => upQueries.push(sql) } }, {});
+    await migration.down({ sequelize: { query: async (sql) => downQueries.push(sql) } }, {});
+
+    const joinedUp = upQueries.join("\n");
+    assert.match(joinedUp, /ADD COLUMN IF NOT EXISTS priority VARCHAR\(16\) NOT NULL DEFAULT 'medium'/i);
+    assert.match(joinedUp, /chk_goals_priority/i);
+    assert.match(joinedUp, /ADD COLUMN IF NOT EXISTS monthly_plan_minor BIGINT NULL/i);
+    assert.match(joinedUp, /chk_goals_monthly_plan_nonneg/i);
+    assert.match(joinedUp, /ADD COLUMN IF NOT EXISTS icon_key VARCHAR\(64\) NULL/i);
+    assert.match(joinedUp, /idx_goals_user_status/i);
+    assert.match(joinedUp, /idx_goals_category_id/i);
+    assert.match(joinedUp, /uq_goals_category_id/i);
+    assert.match(joinedUp, /idx_transactions_user_category_type/i);
+    assert.doesNotMatch(joinedUp, /\b(UPDATE|DELETE)\s+(goals|transactions|accounts|categories)\b/i);
+
+    const joinedDown = downQueries.join("\n");
+    assert.match(joinedDown, /DROP INDEX IF EXISTS uq_goals_category_id/i);
+    assert.match(joinedDown, /DROP INDEX IF EXISTS idx_goals_category_id/i);
+    assert.match(joinedDown, /DROP INDEX IF EXISTS idx_goals_user_status/i);
+    assert.match(joinedDown, /DROP INDEX IF EXISTS idx_transactions_user_category_type/i);
+    assert.match(joinedDown, /DROP COLUMN IF EXISTS icon_key/i);
+    assert.match(joinedDown, /DROP COLUMN IF EXISTS monthly_plan_minor/i);
+    assert.match(joinedDown, /DROP COLUMN IF EXISTS priority/i);
   });
 
   it("verifies all CommonJS seeders export up() and down()", () => {
