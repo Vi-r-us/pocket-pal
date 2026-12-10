@@ -12,11 +12,16 @@ import type {
 
 export const fetchPortfolioBillingOverview = async (
   currencyCode?: string | null,
+  options?: { asOf?: string | null; signal?: AbortSignal },
 ): Promise<BillingOverviewData> => {
   const response = await api.get<ApiSuccess<BillingOverviewData>>(
     "/accounts/billing-overview",
     {
-      params: currencyCode ? { currency_code: currencyCode } : undefined,
+      params: {
+        ...(currencyCode ? { currency_code: currencyCode } : {}),
+        ...(options?.asOf ? { as_of: options.asOf } : {}),
+      },
+      signal: options?.signal,
     },
   )
   return response.data

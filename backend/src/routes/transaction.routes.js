@@ -3,6 +3,7 @@ import { verifyJWT } from "../middlewares/auth.middleware.js";
 import {
   getTransactions,
   getTransactionSummary,
+  getMonthlyAnalytics,
   getTransaction,
   createTransaction,
   updateTransaction,
@@ -18,6 +19,7 @@ const router = Router();
 
 router.route("/").get(verifyJWT, getTransactions).post(verifyJWT, upload.none(), createTransaction);
 router.route("/summary").get(verifyJWT, getTransactionSummary);
+router.route("/analytics/monthly").get(verifyJWT, getMonthlyAnalytics);
 router.route("/bulk/preview").post(verifyJWT, previewBulkTransactions);
 router.route("/bulk/category").patch(verifyJWT, bulkUpdateCategory);
 router.route("/bulk/delete").post(verifyJWT, bulkDeleteTransactions);

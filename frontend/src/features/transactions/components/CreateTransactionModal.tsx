@@ -1,27 +1,21 @@
 import { createElement, useMemo, useRef, useState } from "react"
 import {
   ArrowUpRight,
-  Check,
   ChevronDown,
   ChevronLeft,
   Copy,
   Info,
   Loader2,
   Pencil,
-  Plus,
-  Trash2,
-  X,
+  ReceiptText,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog"
+  CreateModalShell,
+  DiscardDraftDialog,
+  type CreateModalStep,
+} from "@/features/create"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import {
@@ -33,12 +27,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
-import {
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetTitle,
-} from "@/components/ui/sheet"
 import {
   hasNonEmptyNotes,
 } from "@/features/transactions/utils/noteMarkdown"
@@ -70,7 +58,6 @@ import { RichNotesContent } from "./RichNotesContent"
 import { RichNotesEditor } from "./RichNotesEditor"
 import { TransactionsDatePicker } from "./TransactionsDatePicker"
 import { TransactionsTimePicker } from "./TransactionsTimePicker"
-import { useMediaQuery } from "@/hooks/useMediaQuery"
 import { api } from "@/lib/api"
 import { resolveCategoryIcon } from "@/lib/categoryIcons"
 import { getInlineErrorMessage } from "@/lib/errors/normalize"
@@ -147,6 +134,11 @@ const getCurrencySymbol = (currencyCode: string): string => {
   }
 }
 
+const TRANSACTION_MODAL_STEPS: readonly CreateModalStep[] = [
+  { key: "details", label: "Details" },
+  { key: "review", label: "Review" },
+]
+
 export const CreateTransactionModal = ({
   open,
   onOpenChange,
@@ -158,7 +150,6 @@ export const CreateTransactionModal = ({
   onCompleted,
   goalContext = null,
 }: CreateTransactionModalProps) => {
-  const isMobile = useMediaQuery("(max-width: 767px)")
   const isGoalFunding = mode === "create" && Boolean(goalContext)
   const [stage, setStage] = useState<Stage>("details")
   const [form, setForm] = useState<FormState>(() =>
@@ -1148,309 +1139,128 @@ export const CreateTransactionModal = ({
     </div>
   )
 
-  const stageHeaderContent = (
-    <>
-      <div className="flex items-center justify-between gap-3">
-        <div className="flex min-w-0 items-center gap-2.5">
-          <span className="grid size-8 shrink-0 place-items-center rounded-[11px] border border-stroke-strong bg-chip text-v3-accent">
-            {mode === "edit" ? (
-              <Pencil className="size-3.5" aria-hidden />
-            ) : mode === "clone" ? (
-              <Copy className="size-3.5" aria-hidden />
-            ) : (
-              <Plus className="size-4" aria-hidden />
-            )}
-          </span>
-          <div className="min-w-0">
-            <h2 className="truncate text-[17px] font-bold tracking-[-0.03em] text-foreground">
-              {getModalTitle(mode, isGoalFunding)}
-            </h2>
-            <p className="text-[10px] font-semibold text-muted-foreground">
-              Step {stage === "details" ? "1" : "2"} of 2
-            </p>
-          </div>
-        </div>
+  const isDirty = isTransactionFormDirty(initialFormSnapshot, form)
+  const eyebrow = isGoalFunding
+    ? "Goal Contribution"
+    : mode === "edit"
+      ? "Edit Entry"
+      : mode === "clone"
+        ? "Duplicate Entry"
+        : "Financial Activity"
+  const modalDescription =
+    stage === "review"
+      ? "Review summary and expected account impact before saving."
+      : isGoalFunding
+        ? `Record savings toward ${goalContext?.goalName ?? "your goal"}.`
+        : "Record income, spending, or savings in your PocketPal ledger."
+
+  const footerContent =
+    stage === "details" ? (
+      <>
         <Button
           type="button"
           variant="outline"
-          size="icon"
-          disabled={isSubmitting}
           onClick={handleRequestClose}
-          aria-label="Close transaction form"
-          className="size-[34px] shrink-0 rounded-full border-stroke bg-chip text-foreground hover:border-stroke-strong hover:bg-raised"
+          disabled={isSubmitting}
+          className="min-h-[42px] rounded-[12px] border-stroke-strong bg-raised px-4 text-xs font-bold text-soft hover:text-foreground"
         >
-          <X className="size-4" aria-hidden />
+          Cancel
         </Button>
-      </div>
-
-      <div className="mt-4 flex items-center gap-2.5">
-        <button
+        <Button
           type="button"
+          onClick={goToReview}
           disabled={isSubmitting}
-          onClick={() => stage === "review" && setStage("details")}
-          className={cn(
-            "inline-flex items-center gap-1.5 text-[11px] font-bold transition-colors",
-            stage === "details"
-              ? "text-foreground"
-              : "text-muted-foreground hover:text-foreground",
-          )}
+          className="v3-cta-primary min-h-[42px] flex-1 rounded-[12px] px-4 text-xs font-bold sm:min-w-[148px] sm:flex-initial"
         >
-          <span
-            className={cn(
-              "grid size-[22px] place-items-center rounded-full border text-[11px]",
-              stage === "details"
-                ? "border-transparent bg-v3-accent text-v3-accent-foreground"
-                : "border-stroke bg-raised text-v3-accent",
-            )}
-          >
-            {stage === "review" ? <Check className="size-3" aria-hidden /> : "1"}
-          </span>
-          Details
-        </button>
-
-        <span className="h-px flex-1 bg-stroke-strong" aria-hidden />
-
-        <button
-          type="button"
-          disabled={isSubmitting}
-          onClick={() => stage === "details" && goToReview()}
-          className={cn(
-            "inline-flex items-center gap-1.5 text-[11px] font-bold transition-colors",
-            stage === "review"
-              ? "text-foreground"
-              : "text-muted-foreground hover:text-foreground",
-          )}
-        >
-          <span
-            className={cn(
-              "grid size-[22px] place-items-center rounded-full border text-[11px]",
-              stage === "review"
-                ? "border-transparent bg-v3-accent text-v3-accent-foreground"
-                : "border-stroke bg-raised text-muted-foreground",
-            )}
-          >
-            2
-          </span>
           Review
-        </button>
-      </div>
-    </>
-  )
-
-  const bodySection = (
-    <div
-      ref={scrollContainerRef}
-      className="min-h-0 flex-1 overflow-y-auto px-5 py-4 sm:px-6"
-    >
-      {submitError ? (
-        <div
-          role="alert"
-          className="mb-4 rounded-[12px] border border-destructive/30 bg-destructive/10 px-3.5 py-2.5 text-xs text-type-expense"
-        >
-          {submitError}
-        </div>
-      ) : null}
-
-      {stage === "details" ? detailsStageContent : reviewStageContent}
-    </div>
-  )
-
-  const footerSection = (
-    <div className="flex shrink-0 items-center justify-between gap-2.5 border-t border-stroke bg-surface-solid px-5 py-3.5 pb-[max(1rem,env(safe-area-inset-bottom))] sm:px-6">
-      {stage === "details" ? (
-        <>
-          <Button
-            type="button"
-            variant="outline"
-            onClick={handleRequestClose}
-            disabled={isSubmitting}
-            className="min-h-[44px] rounded-[12px] border-stroke-strong bg-raised px-4 text-xs font-bold text-soft hover:text-foreground"
-          >
-            Cancel
-          </Button>
-          <Button
-            type="button"
-            onClick={goToReview}
-            disabled={isSubmitting}
-            className="v3-cta-primary min-h-[44px] flex-1 rounded-[12px] px-4 text-xs font-bold sm:flex-initial sm:min-w-[148px]"
-          >
-            Review
-            <ArrowUpRight className="size-3.5" aria-hidden />
-          </Button>
-        </>
-      ) : (
-        <>
-          <Button
-            type="button"
-            variant="outline"
-            onClick={() => setStage("details")}
-            disabled={isSubmitting}
-            className="min-h-[44px] rounded-[12px] border-stroke-strong bg-raised px-4 text-xs font-bold text-soft hover:text-foreground"
-          >
-            <ChevronLeft className="size-3.5" aria-hidden />
-            Back
-          </Button>
-          <Button
-            type="button"
-            onClick={handleSubmit}
-            disabled={isSubmitting}
-            className="v3-cta-primary min-h-[44px] flex-1 rounded-[12px] px-5 text-xs font-bold sm:flex-initial sm:min-w-[164px]"
-          >
-            {isSubmitting ? (
-              <>
-                <Loader2 className="size-4 animate-spin" aria-hidden />
-                Saving…
-              </>
-            ) : (
-              getSubmitLabel(mode, isGoalFunding)
-            )}
-          </Button>
-        </>
-      )}
-    </div>
-  )
-
-  const discardDialog = (
-    <Dialog open={isConfirmDiscardOpen} onOpenChange={setIsConfirmDiscardOpen}>
-      <DialogContent
-        showCloseButton={false}
-        className="v3-modal-glass z-[60] w-[min(390px,calc(100%-2rem))] rounded-[24px] border border-stroke-strong bg-transparent p-6 text-center text-foreground ring-0 shadow-[0_30px_95px_rgba(0,0,0,0.5)]"
-      >
-        <div className="mx-auto mb-1 grid size-11 place-items-center rounded-[15px] bg-chip text-type-expense">
-          <Trash2 className="size-5" aria-hidden />
-        </div>
-        <DialogHeader className="items-center text-center">
-          <DialogTitle className="text-[18px] font-bold tracking-[-0.03em]">
-            Discard your changes?
-          </DialogTitle>
-          <DialogDescription className="text-xs leading-relaxed text-muted-foreground">
-            You have unsaved edits in this transaction. Keep editing or discard them cleanly.
-          </DialogDescription>
-        </DialogHeader>
-        <DialogFooter className="mx-0 mb-0 flex-row gap-2 border-0 bg-transparent p-0 pt-2">
-          <Button
-            type="button"
-            variant="outline"
-            onClick={() => setIsConfirmDiscardOpen(false)}
-            className="min-h-[43px] flex-1 rounded-[12px] border-stroke-strong bg-raised text-xs font-bold"
-          >
-            Keep editing
-          </Button>
-          <Button
-            type="button"
-            variant="destructive"
-            onClick={() => {
-              setIsConfirmDiscardOpen(false)
-              closeAndReset()
-            }}
-            className="min-h-[43px] flex-1 rounded-[12px] text-xs font-bold"
-          >
-            Discard changes
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  )
-
-  if (isMobile) {
-    return (
+          <ArrowUpRight className="size-3.5" aria-hidden />
+        </Button>
+      </>
+    ) : (
       <>
-        <Sheet
-          open={open}
-          onOpenChange={(nextOpen) => {
-            if (!nextOpen) handleRequestClose()
-          }}
+        <Button
+          type="button"
+          variant="outline"
+          onClick={() => setStage("details")}
+          disabled={isSubmitting}
+          className="min-h-[42px] rounded-[12px] border-stroke-strong bg-raised px-4 text-xs font-bold text-soft hover:text-foreground"
         >
-          <SheetContent
-            side="bottom"
-            showCloseButton={false}
-            onEscapeKeyDown={(event) => {
-              if (isSubmitting || isConfirmDiscardOpen) {
-                event.preventDefault()
-                return
-              }
-              if (isTransactionFormDirty(initialFormSnapshot, form)) {
-                event.preventDefault()
-                setIsConfirmDiscardOpen(true)
-              }
-            }}
-            onInteractOutside={(event) => {
-              if (isSubmitting || isConfirmDiscardOpen) {
-                event.preventDefault()
-                return
-              }
-              if (isTransactionFormDirty(initialFormSnapshot, form)) {
-                event.preventDefault()
-                setIsConfirmDiscardOpen(true)
-              }
-            }}
-            className="v3-filter-drawer flex data-[side=bottom]:h-[91dvh] max-h-[91dvh] w-full !max-w-full flex-col gap-0 rounded-t-[28px] rounded-b-none border-x-0 border-b-0 border-t border-stroke-strong bg-transparent p-0 text-foreground"
-          >
-            <SheetTitle className="sr-only">{getModalTitle(mode, isGoalFunding)}</SheetTitle>
-            <SheetDescription className="sr-only">
-              Two-stage transaction details and review sheet.
-            </SheetDescription>
-
-            <div className="shrink-0 border-b border-stroke px-5 pb-3.5 pt-2.5">
-              <div className="mx-auto mb-3 h-1 w-[38px] rounded-full bg-stroke-strong" aria-hidden />
-              {stageHeaderContent}
-            </div>
-
-            {bodySection}
-            {footerSection}
-          </SheetContent>
-        </Sheet>
-        {discardDialog}
+          <ChevronLeft className="size-3.5" aria-hidden />
+          Back
+        </Button>
+        <Button
+          type="button"
+          onClick={handleSubmit}
+          disabled={isSubmitting}
+          className="v3-cta-primary min-h-[42px] flex-1 rounded-[12px] px-5 text-xs font-bold sm:min-w-[164px] sm:flex-initial"
+        >
+          {isSubmitting ? (
+            <>
+              <Loader2 className="size-4 animate-spin" aria-hidden />
+              Saving…
+            </>
+          ) : (
+            getSubmitLabel(mode, isGoalFunding)
+          )}
+        </Button>
       </>
     )
-  }
 
   return (
     <>
-      <Dialog
+      <CreateModalShell
         open={open}
-        onOpenChange={(nextOpen) => {
-          if (!nextOpen) handleRequestClose()
+        onRequestClose={handleRequestClose}
+        isSubmitting={isSubmitting}
+        isDirty={isDirty}
+        isDiscardConfirmOpen={isConfirmDiscardOpen}
+        size="md"
+        entityTone="mint"
+        icon={
+          mode === "edit" ? (
+            <Pencil className="size-5" />
+          ) : mode === "clone" ? (
+            <Copy className="size-5" />
+          ) : (
+            <ReceiptText className="size-5" />
+          )
+        }
+        eyebrow={eyebrow}
+        title={getModalTitle(mode, isGoalFunding)}
+        description={modalDescription}
+        closeAriaLabel="Close transaction form"
+        steps={TRANSACTION_MODAL_STEPS}
+        currentStepIndex={stage === "details" ? 0 : 1}
+        onSelectStep={(stepKey) => {
+          if (stepKey === "details" && stage === "review") {
+            setStage("details")
+          } else if (stepKey === "review" && stage === "details") {
+            goToReview()
+          }
         }}
+        stepsAriaLabel="Transaction creation stages"
+        bodyRef={scrollContainerRef}
+        footer={footerContent}
+        footerHint="Two-stage review protects balances and budgets"
       >
-        <DialogContent
-          showCloseButton={false}
-          onEscapeKeyDown={(event) => {
-            if (isSubmitting || isConfirmDiscardOpen) {
-              event.preventDefault()
-              return
-            }
-            if (isTransactionFormDirty(initialFormSnapshot, form)) {
-              event.preventDefault()
-              setIsConfirmDiscardOpen(true)
-            }
-          }}
-          onInteractOutside={(event) => {
-            if (isSubmitting || isConfirmDiscardOpen) {
-              event.preventDefault()
-              return
-            }
-            if (isTransactionFormDirty(initialFormSnapshot, form)) {
-              event.preventDefault()
-              setIsConfirmDiscardOpen(true)
-            }
-          }}
-          className="v3-modal-glass flex max-h-[88dvh] w-[calc(100%-2rem)] sm:max-w-[540px] xl:max-w-[560px] flex-col gap-0 overflow-hidden rounded-[28px] border border-stroke-strong bg-transparent p-0 text-foreground shadow-[0_28px_90px_rgba(0,0,0,0.45)] ring-0"
-        >
-          <DialogTitle className="sr-only">{getModalTitle(mode, isGoalFunding)}</DialogTitle>
-          <DialogDescription className="sr-only">
-            Two-stage transaction details and review modal.
-          </DialogDescription>
-
-          <div className="shrink-0 border-b border-stroke px-6 pb-4 pt-5">
-            {stageHeaderContent}
+        {submitError ? (
+          <div
+            role="alert"
+            className="mb-4 rounded-[12px] border border-destructive/30 bg-destructive/10 px-3.5 py-2.5 text-xs text-type-expense"
+          >
+            {submitError}
           </div>
+        ) : null}
 
-          {bodySection}
-          {footerSection}
-        </DialogContent>
-      </Dialog>
-      {discardDialog}
+        {stage === "details" ? detailsStageContent : reviewStageContent}
+      </CreateModalShell>
+
+      <DiscardDraftDialog
+        open={isConfirmDiscardOpen}
+        onOpenChange={setIsConfirmDiscardOpen}
+        entityLabel="transaction edits"
+        onConfirmDiscard={closeAndReset}
+      />
     </>
   )
 }

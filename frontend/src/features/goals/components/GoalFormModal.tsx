@@ -1,22 +1,6 @@
 import { useMemo, useRef, useState } from "react"
-import { Loader2, Pencil, Target, X } from "lucide-react"
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog"
+import { Loader2, Pencil, Target } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogTitle,
-} from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import {
@@ -26,15 +10,9 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
-import {
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetTitle,
-} from "@/components/ui/sheet"
+import { CreateModalShell, DiscardDraftDialog } from "@/features/create"
 import { getCurrencyMinorExponent } from "@/features/transactions/utils/presentation"
 import { isAllowedDecimalAmountKey } from "@/features/transactions/utils/transactionForm"
-import { useMediaQuery } from "@/hooks/useMediaQuery"
 import { getInlineErrorMessage } from "@/lib/errors/normalize"
 import {
   ALLOWED_GOAL_ICON_KEYS,
@@ -79,7 +57,6 @@ export const GoalFormModal = ({
   preferredCurrency,
   onCompleted,
 }: GoalFormModalProps) => {
-  const isMobile = useMediaQuery("(max-width: 767px)")
   const initialSnapshot = useMemo(
     () => buildInitialGoalFormState(mode, goal, preferredCurrency),
     // Remounted via `key` per open session.
@@ -175,49 +152,13 @@ export const GoalFormModal = ({
     }
   }
 
-  const headerContent = (
-    <div className="flex items-center justify-between gap-3">
-      <div className="flex min-w-0 items-center gap-2.5">
-        <span className="grid size-8 shrink-0 place-items-center rounded-[11px] border border-stroke-strong bg-chip text-v3-accent">
-          {mode === "edit" ? (
-            <Pencil className="size-3.5" aria-hidden />
-          ) : (
-            <Target className="size-4" aria-hidden />
-          )}
-        </span>
-        <div className="min-w-0">
-          <h2 className="truncate text-[17px] font-bold tracking-[-0.03em] text-foreground">
-            {mode === "edit" ? "Edit goal" : "New savings goal"}
-          </h2>
-          <p className="text-[11px] text-muted-foreground">
-            {mode === "edit"
-              ? "Update target, deadline, priority, monthly plan, or icon."
-              : "Creates a dedicated personal savings category automatically."}
-          </p>
-        </div>
-      </div>
-
-      <Button
-        type="button"
-        variant="outline"
-        size="icon"
-        disabled={isSubmitting}
-        onClick={handleRequestClose}
-        aria-label="Close goal form"
-        className="size-8 shrink-0 rounded-[10px] border-stroke-strong bg-chip"
-      >
-        <X className="size-4" aria-hidden />
-      </Button>
-    </div>
-  )
-
   const formId = "goal-form-submit"
 
   const bodyContent = (
     <form
       id={formId}
       onSubmit={handleSubmit}
-      className="flex-1 space-y-4 overflow-y-auto px-5 py-4 md:px-6"
+      className="space-y-4"
       noValidate
     >
       {submitError ? (
@@ -568,14 +509,16 @@ export const GoalFormModal = ({
     </form>
   )
 
+  const isDirty = isGoalFormDirty(initialSnapshot, form)
+
   const footerContent = (
-    <div className="shrink-0 flex items-center justify-end gap-2 border-t border-stroke px-5 py-3.5 pb-[max(0.875rem,env(safe-area-inset-bottom))] md:px-6">
+    <>
       <Button
         type="button"
         variant="outline"
         disabled={isSubmitting}
         onClick={handleRequestClose}
-        className="h-10 rounded-[12px] border-stroke-strong px-4 text-xs font-semibold"
+        className="h-10 rounded-[12px] border-stroke-strong bg-chip px-4 text-xs font-semibold text-soft hover:bg-raised"
       >
         Cancel
       </Button>
@@ -596,139 +539,53 @@ export const GoalFormModal = ({
           "Create goal"
         )}
       </Button>
-    </div>
+    </>
   )
-
-  const discardDialog = (
-    <AlertDialog open={isConfirmDiscardOpen} onOpenChange={setIsConfirmDiscardOpen}>
-      <AlertDialogContent>
-        <AlertDialogHeader>
-          <AlertDialogTitle>Discard unsaved goal changes?</AlertDialogTitle>
-          <AlertDialogDescription>
-            Your unsaved edits to this goal will be lost if you close now.
-          </AlertDialogDescription>
-        </AlertDialogHeader>
-        <AlertDialogFooter>
-          <AlertDialogCancel>Keep editing</AlertDialogCancel>
-          <AlertDialogAction
-            onClick={() => {
-              setIsConfirmDiscardOpen(false)
-              onOpenChange(false)
-            }}
-          >
-            Discard changes
-          </AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
-  )
-
-  if (isMobile) {
-    return (
-      <>
-        <Sheet
-          open={open}
-          onOpenChange={(nextOpen) => {
-            if (!nextOpen) handleRequestClose()
-          }}
-        >
-          <SheetContent
-            side="bottom"
-            showCloseButton={false}
-            onEscapeKeyDown={(event) => {
-              if (isSubmitting || isConfirmDiscardOpen) {
-                event.preventDefault()
-                return
-              }
-              if (isGoalFormDirty(initialSnapshot, form)) {
-                event.preventDefault()
-                setIsConfirmDiscardOpen(true)
-              }
-            }}
-            onInteractOutside={(event) => {
-              if (isSubmitting || isConfirmDiscardOpen) {
-                event.preventDefault()
-                return
-              }
-              if (isGoalFormDirty(initialSnapshot, form)) {
-                event.preventDefault()
-                setIsConfirmDiscardOpen(true)
-              }
-            }}
-            className="v3-filter-drawer flex h-[92dvh] max-h-[92dvh] w-full !max-w-full flex-col gap-0 rounded-t-[28px] rounded-b-none border-x-0 border-b-0 border-t border-stroke-strong bg-transparent p-0 text-foreground"
-          >
-            <SheetTitle className="sr-only">
-              {mode === "edit" ? "Edit goal" : "New savings goal"}
-            </SheetTitle>
-            <SheetDescription className="sr-only">
-              Configure goal amount, currency, timeline, priority, monthly plan,
-              and icon.
-            </SheetDescription>
-
-            <div className="shrink-0 border-b border-stroke px-5 pb-3.5 pt-2.5">
-              <div
-                className="mx-auto mb-3 h-1 w-[38px] rounded-full bg-stroke-strong"
-                aria-hidden
-              />
-              {headerContent}
-            </div>
-            {bodyContent}
-            {footerContent}
-          </SheetContent>
-        </Sheet>
-        {discardDialog}
-      </>
-    )
-  }
 
   return (
     <>
-      <Dialog
+      <CreateModalShell
         open={open}
-        onOpenChange={(nextOpen) => {
-          if (!nextOpen) handleRequestClose()
-        }}
+        onRequestClose={handleRequestClose}
+        isSubmitting={isSubmitting}
+        isDirty={isDirty}
+        isDiscardConfirmOpen={isConfirmDiscardOpen}
+        size="md"
+        entityTone="violet"
+        icon={
+          mode === "edit" ? (
+            <Pencil className="size-5" aria-hidden />
+          ) : (
+            <Target className="size-5" aria-hidden />
+          )
+        }
+        eyebrow={mode === "edit" ? "Edit Goal" : "New Goal"}
+        title={mode === "edit" ? "Edit goal" : "New savings goal"}
+        description={
+          mode === "edit"
+            ? "Update target, deadline, priority, monthly plan, or icon."
+            : "Creates a dedicated personal savings category automatically."
+        }
+        closeAriaLabel="Close goal form"
+        footer={footerContent}
+        footerHint={
+          mode === "create"
+            ? "Dedicated savings category created automatically"
+            : "Contribution history stays linked to this goal"
+        }
       >
-        <DialogContent
-          showCloseButton={false}
-          onEscapeKeyDown={(event) => {
-            if (isSubmitting || isConfirmDiscardOpen) {
-              event.preventDefault()
-              return
-            }
-            if (isGoalFormDirty(initialSnapshot, form)) {
-              event.preventDefault()
-              setIsConfirmDiscardOpen(true)
-            }
-          }}
-          onInteractOutside={(event) => {
-            if (isSubmitting || isConfirmDiscardOpen) {
-              event.preventDefault()
-              return
-            }
-            if (isGoalFormDirty(initialSnapshot, form)) {
-              event.preventDefault()
-              setIsConfirmDiscardOpen(true)
-            }
-          }}
-          className="v3-modal-glass flex max-h-[88dvh] w-[calc(100%-2rem)] flex-col gap-0 overflow-hidden rounded-[28px] border border-stroke-strong bg-transparent p-0 text-foreground shadow-[0_28px_90px_rgba(0,0,0,0.45)] ring-0 sm:max-w-[560px]"
-        >
-          <DialogTitle className="sr-only">
-            {mode === "edit" ? "Edit goal" : "New savings goal"}
-          </DialogTitle>
-          <DialogDescription className="sr-only">
-            Configure goal amount, currency, timeline, priority, monthly plan,
-            and icon.
-          </DialogDescription>
+        {bodyContent}
+      </CreateModalShell>
 
-          <div className="shrink-0 border-b border-stroke px-6 pb-4 pt-5">
-            {headerContent}
-          </div>
-          {bodyContent}
-          {footerContent}
-        </DialogContent>
-      </Dialog>
-      {discardDialog}
+      <DiscardDraftDialog
+        open={isConfirmDiscardOpen}
+        onOpenChange={setIsConfirmDiscardOpen}
+        entityLabel="goal edits"
+        onConfirmDiscard={() => {
+          setIsConfirmDiscardOpen(false)
+          onOpenChange(false)
+        }}
+      />
     </>
   )
 }

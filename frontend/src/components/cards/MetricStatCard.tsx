@@ -5,6 +5,7 @@ import { cn } from "@/lib/utils"
 export type MetricTrend = {
   direction: "up" | "down"
   label: string
+  sentiment?: "positive" | "negative" | "neutral"
 }
 
 /** Semantic intent for the icon tile — drives its color so not every metric is green */
@@ -34,13 +35,16 @@ const TONE_TILE_CLASSES: Record<MetricTone, string> = {
 
 function TrendPill({ trend }: { trend: MetricTrend }) {
   const isUp = trend.direction === "up"
+  const resolvedSentiment = trend.sentiment ?? (isUp ? "positive" : "negative")
   return (
     <span
       className={cn(
         "inline-flex items-center gap-0.5 rounded-full px-2 py-0.5 text-xs font-medium",
-        isUp
+        resolvedSentiment === "positive"
           ? "bg-trend-positive/15 text-trend-positive"
-          : "bg-trend-negative/15 text-trend-negative"
+          : resolvedSentiment === "negative"
+            ? "bg-trend-negative/15 text-trend-negative"
+            : "bg-muted/60 text-muted-foreground"
       )}
     >
       {isUp ? (

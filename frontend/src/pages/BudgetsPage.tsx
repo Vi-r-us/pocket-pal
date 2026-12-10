@@ -19,6 +19,7 @@ import {
   type AppHeaderPrimaryActionDetail,
 } from "@/constants/headerActions"
 import { usePageHeaderControls } from "@/contexts/PageHeaderControlsContext"
+import { useCreateSession } from "@/features/create"
 import {
   buildPeriodClonePayload,
   fetchBudgetMonthCategoryIds,
@@ -76,6 +77,19 @@ export const BudgetsPage = () => {
   const invalidateBudgetQueries = useInvalidateBudgetQueries()
   const [selectedYyyyMm, setSelectedYyyyMm] = useState(getCurrentYyyyMm)
   const [refreshKey, setRefreshKey] = useState(0)
+  const { openCreate, subscribeCreateSuccess } = useCreateSession()
+
+  useEffect(
+    () =>
+      subscribeCreateSuccess((outcome) => {
+        if (outcome.kind !== "budget") return
+        if (outcome.yyyyMm) {
+          setSelectedYyyyMm(outcome.yyyyMm)
+        }
+        setRefreshKey((value) => value + 1)
+      }),
+    [subscribeCreateSuccess],
+  )
   const { summary, isLoading, error: metricsError, setError: setMetricsError } =
     useBudgetSummary(selectedYyyyMm, refreshKey)
 
@@ -227,11 +241,11 @@ export const BudgetsPage = () => {
     const handleHeaderPrimaryAction = (event: Event) => {
       const customEvent = event as CustomEvent<AppHeaderPrimaryActionDetail>
       if (customEvent.detail?.actionKey !== "create-budget") return
-      setBudgetModalMode("create")
-      setBudgetModalType(analyticsType)
-      setBudgetModalInitialRows([])
-      setBudgetModalKey((value) => value + 1)
-      setIsCreateBudgetModalOpen(true)
+      openCreate("budget", {
+        source: "page-primary",
+        initialBudgetYyyyMm: selectedYyyyMm,
+        defaultBudgetType: analyticsType,
+      })
     }
 
     window.addEventListener(
@@ -244,7 +258,7 @@ export const BudgetsPage = () => {
         handleHeaderPrimaryAction,
       )
     }
-  }, [analyticsType])
+  }, [analyticsType, openCreate, selectedYyyyMm])
 
   const isEmptyMetrics =
     !isLoading && !metricsError && (summary?.summaries.length ?? 0) === 0

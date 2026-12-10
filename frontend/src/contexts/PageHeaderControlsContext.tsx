@@ -3,6 +3,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useMemo,
   useState,
   type ReactNode,
 } from "react"
@@ -44,10 +45,13 @@ export const PageHeaderControlsProvider = ({
     [],
   )
 
+  const value = useMemo(
+    () => ({ headerControls, setHeaderControls }),
+    [headerControls, setHeaderControls],
+  )
+
   return (
-    <PageHeaderControlsContext.Provider
-      value={{ headerControls, setHeaderControls }}
-    >
+    <PageHeaderControlsContext.Provider value={value}>
       {children}
     </PageHeaderControlsContext.Provider>
   )

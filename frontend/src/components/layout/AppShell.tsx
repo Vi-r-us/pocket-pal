@@ -31,6 +31,11 @@ import {
 } from "@/components/layout/PageHeaderControlsSlot"
 import { LiquidGlassFilter } from "@/components/layout/LiquidGlassFilter"
 import {
+  CreateModalHost,
+  CreateSessionProvider,
+  UniversalCreateLauncher,
+} from "@/features/create"
+import {
   PageHeaderControlsProvider,
   usePageHeaderControlsContext,
 } from "@/contexts/PageHeaderControlsContext"
@@ -80,9 +85,9 @@ type UserProfileData = {
 
 const pageHeaderContent: Record<string, HeaderContent> = {
   "/dashboard": {
-    eyebrow: "PocketPal workspace",
-    title: "Dashboard",
-    subtitle: "Here's what's happening with your finances today.",
+    eyebrow: "PocketPal Workspace",
+    title: "Financial Overview",
+    subtitle: "A calm place to understand what matters today.",
   },
   "/accounts": {
     eyebrow: "Balances & accounts",
@@ -215,30 +220,6 @@ const buildUserProfileData = (user: Record<string, unknown> | null): UserProfile
   }
 }
 
-const getUserDisplayName = (user: Record<string, unknown> | null) => {
-  const fullname = getStringField(user, "fullname")
-  if (fullname) {
-    return fullname
-  }
-
-  const fullName = getStringField(user, "fullName")
-  if (fullName) {
-    return fullName
-  }
-
-  const name = getStringField(user, "name")
-  if (name) {
-    return name
-  }
-
-  const username = getStringField(user, "username")
-  if (username) {
-    return username
-  }
-
-  return "PocketPal User"
-}
-
 const getInitials = (name: string) => {
   const parts = name.trim().split(/\s+/)
   if (parts.length === 1) {
@@ -252,7 +233,10 @@ export const AppShell = () => {
   return (
     <TooltipProvider delayDuration={250}>
       <PageHeaderControlsProvider>
-        <AppShellLayout />
+        <CreateSessionProvider>
+          <AppShellLayout />
+          <CreateModalHost />
+        </CreateSessionProvider>
       </PageHeaderControlsProvider>
     </TooltipProvider>
   )
@@ -368,7 +352,6 @@ const AppShellLayout = () => {
   const [profileLoadError, setProfileLoadError] = useState("")
   const [logoutError, setLogoutError] = useState("")
   const [isLoggingOut, setIsLoggingOut] = useState(false)
-  const userDisplayName = getUserDisplayName(user)
   const userProfile = useMemo(() => buildUserProfileData(user), [user])
   const headerPrimaryAction = pageHeaderPrimaryAction[location.pathname] ?? null
   const routeHeaderContent = pageHeaderContent[location.pathname] ?? {
@@ -376,10 +359,7 @@ const AppShellLayout = () => {
     title: "PocketPal",
     subtitle: "Manage your money with clarity and confidence.",
   }
-  const title =
-    location.pathname === "/dashboard"
-      ? `Welcome back, ${userDisplayName}`
-      : routeHeaderContent.title
+  const title = routeHeaderContent.title
 
   useEffect(() => {
     let isActive = true
@@ -686,7 +666,9 @@ const AppShellLayout = () => {
                   <PageHeaderControlsInline controls={headerControls} />
                 ) : null}
 
-                {headerPrimaryAction ? (
+                {location.pathname === "/dashboard" ? (
+                  <UniversalCreateLauncher />
+                ) : headerPrimaryAction ? (
                   <Button
                     type="button"
                     onClick={handleHeaderPrimaryActionClick}

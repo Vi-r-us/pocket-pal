@@ -34,12 +34,18 @@ export const fetchBalanceHistoryAnalytics = async ({
   currencyCode,
   range = "3m",
   includeInactive = true,
+  netWorthOnly = false,
+  asOf,
+  signal,
 }: {
   scope?: "portfolio" | "account"
   accountId?: number | null
   currencyCode?: string | null
   range?: BalanceHistoryRange
   includeInactive?: boolean
+  netWorthOnly?: boolean
+  asOf?: string | null
+  signal?: AbortSignal
 }): Promise<BalanceHistoryAnalyticsData> => {
   const response = await api.get<ApiSuccess<BalanceHistoryAnalyticsData>>(
     "/accounts/analytics/balance-history",
@@ -50,7 +56,10 @@ export const fetchBalanceHistoryAnalytics = async ({
         ...(currencyCode ? { currency_code: currencyCode } : {}),
         range,
         include_inactive: includeInactive,
+        ...(netWorthOnly ? { net_worth_only: true } : {}),
+        ...(asOf ? { as_of: asOf } : {}),
       },
+      signal,
     },
   )
   return response.data

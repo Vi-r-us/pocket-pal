@@ -10,29 +10,13 @@ import {
   ChevronLeft,
   ChevronRight,
   Info,
+  Landmark,
   Loader2,
-  X,
+  Pencil,
 } from "lucide-react"
 import { IconKeyPicker } from "@/components/category/IconKeyPicker"
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import {
@@ -43,12 +27,10 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import {
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetTitle,
-} from "@/components/ui/sheet"
-import { useMediaQuery } from "@/hooks/useMediaQuery"
+  CreateModalShell,
+  DiscardDraftDialog,
+  type CreateModalStep,
+} from "@/features/create"
 import { api } from "@/lib/api"
 import { getInlineErrorMessage } from "@/lib/errors/normalize"
 import { cn } from "@/lib/utils"
@@ -102,6 +84,18 @@ type AccountWizardModalProps = {
   onSaved: (savedAccount: AccountListItem | null, mode: AccountModalMode) => void
 }
 
+const ACCOUNT_WIZARD_MODAL_STEPS: readonly CreateModalStep[] =
+  ACCOUNT_WIZARD_STEPS.map((stepKey) => ({
+    key: stepKey,
+    label: ACCOUNT_WIZARD_STEP_LABELS[stepKey],
+    shortLabel:
+      stepKey === "details"
+        ? "Details"
+        : stepKey === "financial"
+          ? "Financial"
+          : "Review",
+  }))
+
 export const AccountWizardModal = ({
   open,
   onOpenChange,
@@ -112,7 +106,6 @@ export const AccountWizardModal = ({
   defaultAccountType = "bank",
   onSaved,
 }: AccountWizardModalProps) => {
-  const isCompactViewport = useMediaQuery("(max-width: 767px)")
 
   const initialState = useMemo(
     () =>
@@ -299,8 +292,8 @@ export const AccountWizardModal = ({
         saved = res.data ?? null
       }
 
-      onOpenChange(false)
       onSaved(saved, mode)
+      onOpenChange(false)
     } catch (error) {
       setSubmitError(
         getInlineErrorMessage(
@@ -316,63 +309,7 @@ export const AccountWizardModal = ({
   const title = isEditMode ? "Edit account" : "Create account"
   const description =
     "Guided account setup with transparent ledger and opening-balance rules."
-
-  const stepperHeader = (
-    <nav aria-label="Account setup steps" className="flex items-center gap-2">
-      {ACCOUNT_WIZARD_STEPS.map((stepKey, index) => {
-        const isActive = stepKey === step
-        const isDone = index < currentStepIndex
-        return (
-          <div
-            key={stepKey}
-            className="flex min-w-0 flex-1 items-center gap-2 last:flex-none"
-          >
-            <button
-              type="button"
-              onClick={() => handleSelectStepTab(stepKey)}
-              aria-current={isActive ? "step" : undefined}
-              className={cn(
-                "flex items-center gap-1.5 rounded-full text-left text-[11px] font-bold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                isActive ? "text-foreground" : "text-muted-foreground hover:text-foreground",
-              )}
-            >
-              <span
-                className={cn(
-                  "grid size-[23px] shrink-0 place-items-center rounded-full border text-[10.5px] font-bold tabular-nums",
-                  isActive
-                    ? "border-transparent bg-v3-accent text-v3-on-accent"
-                    : isDone
-                      ? "border-v3-accent/50 bg-chip text-v3-accent"
-                      : "border-stroke-strong bg-raised text-soft",
-                )}
-              >
-                {isDone ? <Check className="size-3" aria-hidden /> : index + 1}
-              </span>
-              <span className="hidden truncate sm:inline">
-                {ACCOUNT_WIZARD_STEP_LABELS[stepKey]}
-              </span>
-              <span className="truncate sm:hidden">
-                {stepKey === "details"
-                  ? "Details"
-                  : stepKey === "financial"
-                    ? "Financial"
-                    : "Review"}
-              </span>
-            </button>
-            {index < ACCOUNT_WIZARD_STEPS.length - 1 ? (
-              <span
-                className={cn(
-                  "h-px flex-1",
-                  isDone ? "bg-v3-accent/60" : "bg-stroke-strong",
-                )}
-                aria-hidden
-              />
-            ) : null}
-          </div>
-        )
-      })}
-    </nav>
-  )
+  const formId = "account-wizard-form"
 
   const renderDetailsStep = () => (
     <div className="space-y-4">
@@ -831,189 +768,128 @@ export const AccountWizardModal = ({
     )
   }
 
-  const wizardFormContent = (
-    <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
-      <div className="border-b border-stroke px-5 py-3 sm:px-6">
-        {stepperHeader}
-      </div>
+  const footerContent = (
+    <>
+      {currentStepIndex === 0 ? (
+        <Button
+          type="button"
+          variant="outline"
+          disabled={isSubmitting}
+          onClick={requestClose}
+          className="min-h-[42px] flex-1 rounded-[12px] border-stroke-strong bg-raised px-4 text-xs font-bold text-soft hover:bg-chip hover:text-foreground sm:flex-initial"
+        >
+          Cancel
+        </Button>
+      ) : (
+        <Button
+          type="button"
+          variant="outline"
+          disabled={isSubmitting}
+          onClick={handleGoBack}
+          className="min-h-[42px] flex-1 gap-1.5 rounded-[12px] border-stroke-strong bg-raised px-4 text-xs font-bold text-soft hover:bg-chip hover:text-foreground sm:flex-initial"
+        >
+          <ChevronLeft className="size-3.5" aria-hidden />
+          <span>Back</span>
+        </Button>
+      )}
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4 sm:px-6 sm:py-5">
-        {step === "details"
-          ? renderDetailsStep()
-          : step === "financial"
-            ? renderFinancialStep()
-            : renderReviewStep()}
-
-        {stepError ? (
-          <p
-            role="status"
-            aria-live="polite"
-            className="mt-3 rounded-[10px] border border-destructive/35 bg-destructive/10 px-3 py-2 text-xs font-medium text-destructive"
-          >
-            {stepError}
-          </p>
-        ) : null}
-
-        {submitError ? (
-          <p
-            role="alert"
-            className="mt-3 rounded-[10px] border border-destructive/35 bg-destructive/10 px-3 py-2 text-xs font-medium text-destructive"
-          >
-            {submitError}
-          </p>
-        ) : null}
-      </div>
-
-      <div className="flex items-center justify-between gap-2.5 border-t border-stroke bg-background/70 px-5 pb-[max(1rem,env(safe-area-inset-bottom))] pt-3.5 sm:px-6">
-        {currentStepIndex === 0 ? (
-          <Button
-            type="button"
-            variant="outline"
-            disabled={isSubmitting}
-            onClick={requestClose}
-            className="h-11 flex-1 rounded-[12px] border-stroke-strong bg-background-alt text-xs font-bold text-soft hover:bg-raised hover:text-foreground"
-          >
-            Cancel
-          </Button>
-        ) : (
-          <Button
-            type="button"
-            variant="outline"
-            disabled={isSubmitting}
-            onClick={handleGoBack}
-            className="h-11 flex-1 gap-1.5 rounded-[12px] border-stroke-strong bg-background-alt text-xs font-bold text-soft hover:bg-raised hover:text-foreground"
-          >
-            <ChevronLeft className="size-3.5" aria-hidden />
-            <span>Back</span>
-          </Button>
-        )}
-
-        {step === "review" ? (
-          <Button
-            type="submit"
-            disabled={isSubmitting}
-            className="v3-cta-primary h-11 flex-1 gap-1.5 rounded-[12px] text-xs font-bold"
-          >
-            {isSubmitting ? (
-              <>
-                <Loader2 className="size-3.5 animate-spin" aria-hidden />
-                <span>{isEditMode ? "Saving..." : "Creating..."}</span>
-              </>
-            ) : (
-              <>
-                <Check className="size-3.5" aria-hidden />
-                <span>{isEditMode ? "Save changes" : "Create account"}</span>
-              </>
-            )}
-          </Button>
-        ) : (
-          <Button
-            type="button"
-            disabled={isSubmitting}
-            onClick={handleGoNext}
-            className="v3-cta-primary h-11 flex-1 gap-1.5 rounded-[12px] text-xs font-bold"
-          >
-            <span>
-              {step === "details" ? "Continue" : "Review account"}
-            </span>
-            <ChevronRight className="size-3.5" aria-hidden />
-          </Button>
-        )}
-      </div>
-    </form>
+      {step === "review" ? (
+        <Button
+          type="submit"
+          form={formId}
+          disabled={isSubmitting}
+          className="v3-cta-primary min-h-[42px] flex-1 gap-1.5 rounded-[12px] px-5 text-xs font-bold sm:min-w-[160px] sm:flex-initial"
+        >
+          {isSubmitting ? (
+            <>
+              <Loader2 className="size-3.5 animate-spin" aria-hidden />
+              <span>{isEditMode ? "Saving..." : "Creating..."}</span>
+            </>
+          ) : (
+            <>
+              <Check className="size-3.5" aria-hidden />
+              <span>{isEditMode ? "Save changes" : "Create account"}</span>
+            </>
+          )}
+        </Button>
+      ) : (
+        <Button
+          type="button"
+          disabled={isSubmitting}
+          onClick={handleGoNext}
+          className="v3-cta-primary min-h-[42px] flex-1 gap-1.5 rounded-[12px] px-5 text-xs font-bold sm:min-w-[160px] sm:flex-initial"
+        >
+          <span>{step === "details" ? "Continue" : "Review account"}</span>
+          <ChevronRight className="size-3.5" aria-hidden />
+        </Button>
+      )}
+    </>
   )
 
   return (
     <>
-      {isCompactViewport ? (
-        <Sheet open={open} onOpenChange={handleOpenChange}>
-          <SheetContent
-            side="bottom"
-            showCloseButton={false}
-            className="v3-filter-drawer flex h-[91dvh] max-h-[91dvh] flex-col gap-0 rounded-b-none rounded-t-[26px] border-x-0 border-b-0 border-stroke-strong bg-transparent p-0 text-foreground"
-          >
-            <div
-              className="mx-auto mt-3 h-[5px] w-[37px] shrink-0 rounded-full bg-stroke-strong"
-              aria-hidden
-            />
-            <div className="flex items-start justify-between gap-3 border-b border-stroke px-5 pb-3 pt-3">
-              <div className="min-w-0">
-                <SheetTitle className="text-[19px] font-bold tracking-[-0.04em] text-foreground">
-                  {title}
-                </SheetTitle>
-                <SheetDescription className="mt-0.5 text-xs text-muted-foreground">
-                  {description}
-                </SheetDescription>
-              </div>
-              <Button
-                type="button"
-                variant="outline"
-                size="icon-sm"
-                onClick={requestClose}
-                disabled={isSubmitting}
-                aria-label="Close account form"
-                className="size-9 shrink-0 rounded-[11px] border-stroke-strong bg-background-alt text-soft hover:bg-raised"
-              >
-                <X className="size-4" aria-hidden />
-              </Button>
-            </div>
-            {wizardFormContent}
-          </SheetContent>
-        </Sheet>
-      ) : (
-        <Dialog open={open} onOpenChange={handleOpenChange}>
-          <DialogContent
-            showCloseButton={false}
-            className="v3-modal-glass flex max-h-[90dvh] flex-col gap-0 overflow-hidden p-0 text-foreground sm:max-w-[650px]"
-          >
-            <DialogHeader className="flex flex-row items-start justify-between gap-3 border-b border-stroke px-6 pb-4 pt-5 text-left">
-              <div className="min-w-0">
-                <DialogTitle className="text-[19px] font-bold tracking-[-0.04em] text-foreground">
-                  {title}
-                </DialogTitle>
-                <DialogDescription className="mt-1 text-xs text-muted-foreground">
-                  {description}
-                </DialogDescription>
-              </div>
-              <Button
-                type="button"
-                variant="outline"
-                size="icon-sm"
-                onClick={requestClose}
-                disabled={isSubmitting}
-                aria-label="Close account form"
-                className="size-9 shrink-0 rounded-[11px] border-stroke-strong bg-background-alt text-soft hover:bg-raised"
-              >
-                <X className="size-4" aria-hidden />
-              </Button>
-            </DialogHeader>
-            {wizardFormContent}
-          </DialogContent>
-        </Dialog>
-      )}
+      <CreateModalShell
+        open={open}
+        onRequestClose={() => handleOpenChange(false)}
+        isSubmitting={isSubmitting}
+        isDirty={dirty}
+        isDiscardConfirmOpen={isDiscardConfirmOpen}
+        size="lg"
+        entityTone="blue"
+        icon={
+          isEditMode ? (
+            <Pencil className="size-5" />
+          ) : (
+            <Landmark className="size-5" />
+          )
+        }
+        eyebrow={isEditMode ? "Edit Account" : "Accounts & Balances"}
+        title={title}
+        description={description}
+        closeAriaLabel="Close account form"
+        steps={ACCOUNT_WIZARD_MODAL_STEPS}
+        currentStepIndex={currentStepIndex}
+        onSelectStep={(stepKey) =>
+          handleSelectStepTab(stepKey as AccountWizardStep)
+        }
+        stepsAriaLabel="Account setup steps"
+        footer={footerContent}
+        footerHint="Opening balance edits preserve recorded transactions"
+      >
+        <form id={formId} onSubmit={handleSubmit}>
+          {step === "details"
+            ? renderDetailsStep()
+            : step === "financial"
+              ? renderFinancialStep()
+              : renderReviewStep()}
 
-      <AlertDialog
+          {stepError ? (
+            <p
+              role="status"
+              aria-live="polite"
+              className="mt-3 rounded-[10px] border border-destructive/35 bg-destructive/10 px-3 py-2 text-xs font-medium text-destructive"
+            >
+              {stepError}
+            </p>
+          ) : null}
+
+          {submitError ? (
+            <p
+              role="alert"
+              className="mt-3 rounded-[10px] border border-destructive/35 bg-destructive/10 px-3 py-2 text-xs font-medium text-destructive"
+            >
+              {submitError}
+            </p>
+          ) : null}
+        </form>
+      </CreateModalShell>
+
+      <DiscardDraftDialog
         open={isDiscardConfirmOpen}
         onOpenChange={setIsDiscardConfirmOpen}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Discard unsaved account changes?</AlertDialogTitle>
-            <AlertDialogDescription>
-              You have unsaved edits in this form. Closing now will discard them.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Keep editing</AlertDialogCancel>
-            <AlertDialogAction
-              variant="destructive"
-              onClick={handleConfirmDiscard}
-            >
-              Discard changes
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        entityLabel="account edits"
+        onConfirmDiscard={handleConfirmDiscard}
+      />
     </>
   )
 }

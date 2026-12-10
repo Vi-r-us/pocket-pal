@@ -11,6 +11,7 @@ import {
   bulkDeleteTransactions as bulkDeleteTransactionsService,
   exportTransactionsCsv as exportTransactionsCsvService,
 } from "../services/transaction.service.js";
+import { getMonthlyTransactionAnalytics as getMonthlyTransactionAnalyticsService } from "../services/transactionAnalytics.service.js";
 import ApiError from "../utils/ApiError.js";
 import ApiResponse from "../utils/ApiResponse.js";
 import {
@@ -20,6 +21,7 @@ import {
   validateCreateTransaction,
   validateExportTransactions,
   validateFetchTransactions,
+  validateMonthlyAnalyticsQuery,
   validateTransactionIdQuery,
   validateUpdateTransaction,
 } from "../validators/transaction.validation.js";
@@ -41,6 +43,23 @@ const getTransactions = asyncHandler(async (req, res) => {
 
   const result = await fetchTransactionsService(userId, value);
   return res.status(200).json(new ApiResponse(200, result, "Transactions fetched successfully"));
+});
+
+/**
+ * GET /transactions/analytics/monthly
+ * Returns read-only FX-normalized multi-month cash flow, 4-metric period comparisons, and category expenses.
+ */
+const getMonthlyAnalytics = asyncHandler(async (req, res) => {
+  const userId = req.user.user_id;
+
+  const { error, value } = validateMonthlyAnalyticsQuery(req.query);
+  if (error) {
+    const errorMessages = error.details.map((d) => d.message).join(", ");
+    throw new ApiError(400, `Validation error: ${errorMessages}`);
+  }
+
+  const result = await getMonthlyTransactionAnalyticsService(userId, value);
+  return res.status(200).json(new ApiResponse(200, result, "Monthly transaction analytics fetched successfully"));
 });
 
 /**
@@ -238,6 +257,7 @@ const exportTransactions = asyncHandler(async (req, res) => {
 export {
   getTransactions,
   getTransactionSummary,
+  getMonthlyAnalytics,
   getTransaction,
   createTransaction,
   updateTransaction,
