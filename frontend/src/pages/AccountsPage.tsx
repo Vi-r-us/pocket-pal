@@ -14,6 +14,7 @@ import {
   type AppHeaderPrimaryActionDetail,
 } from "@/constants/headerActions"
 import { usePageHeaderControls } from "@/contexts/PageHeaderControlsContext"
+import { useCreateSession } from "@/features/create"
 import {
   AccountInspectorSheet,
   AccountsDistributionCard,
@@ -83,6 +84,7 @@ export const AccountsPage = () => {
   const isMobileViewport = useMediaQuery("(max-width: 767px)")
 
   const displayCurrency = usePrefsStore((state) => state.displayCurrency)
+  const { openCreate, subscribeCreateSuccess } = useCreateSession()
   const hideAccountBalances = usePrefsStore(
     (state) => state.hideAccountBalances,
   )
@@ -364,14 +366,27 @@ export const AccountsPage = () => {
     ])
   }, [queryClient])
 
-  const handleOpenCreateWizard = useCallback((presetType: AccountType = "bank") => {
-    setIsInspectorOpen(false)
-    setWizardMode("create")
-    setWizardDefaultType(presetType)
-    setWizardAccount(null)
-    setWizardKey((current) => current + 1)
-    setWizardOpen(true)
-  }, [])
+  const handleOpenCreateWizard = useCallback(
+    (presetType: AccountType = "bank") => {
+      setIsInspectorOpen(false)
+      openCreate("account", {
+        source: "page-primary",
+        defaultAccountType: presetType,
+        preferredCurrencyCode: displayCurrency,
+      })
+    },
+    [displayCurrency, openCreate],
+  )
+
+  useEffect(
+    () =>
+      subscribeCreateSuccess((outcome) => {
+        if (outcome.kind === "account" && outcome.accountId) {
+          setSelectedAccountId(outcome.accountId)
+        }
+      }),
+    [subscribeCreateSuccess],
+  )
 
   const handleOpenEditWizard = useCallback((account: AccountListItem) => {
     setIsInspectorOpen(false)

@@ -1,146 +1,238 @@
+import { useCallback, useMemo, useState } from "react"
+import { Calendar, Eye, EyeOff, RefreshCw } from "lucide-react"
+import { MonthPickerField } from "@/components/MonthPickerField"
+import { GridItem } from "@/components/layout/GridItem"
+import { Button } from "@/components/ui/button"
+import { usePageHeaderControls } from "@/contexts/PageHeaderControlsContext"
+import { useCreateContextDefaults } from "@/features/create"
 import {
-  BanknoteArrowDown,
-  BanknoteArrowUp,
-  PiggyBank,
-  Wallet,
-} from "lucide-react";
-import { MetricStatCard } from "@/components/cards/MetricStatCard";
-import { CashFlowChartCard } from "@/components/charts/CashFlowChartCard";
-import { CategoryBreakdownChartCard } from "@/components/charts/CategoryBreakdownChartCard";
-import { GridItem } from "@/components/layout/GridItem";
-
-const cashFlowData = [
-  { month: "Jan", income: 2600, expense: 1200 },
-  { month: "Feb", income: 2300, expense: 1100 },
-  { month: "Mar", income: 4200, expense: 2400 },
-  { month: "Apr", income: 2500, expense: 800 },
-  { month: "May", income: 4500, expense: 2100 },
-  { month: "Jun", income: 6200, expense: 3850 },
-  { month: "Jul", income: 3300, expense: 1700 },
-  { month: "Aug", income: 4300, expense: 3100 },
-  { month: "Sep", income: 4400, expense: 2500 },
-  { month: "Oct", income: 6300, expense: 4100 },
-  { month: "Nov", income: 5200, expense: 2700 },
-  { month: "Dec", income: 6900, expense: 4500 },
-];
-
-const expenseBreakdownData = [
-  {
-    key: "food",
-    label: "Food & Dining",
-    value: 1400,
-    colorVar: "var(--chart-1)",
-  },
-  {
-    key: "utilities",
-    label: "Utilities",
-    value: 700,
-    colorVar: "var(--chart-2)",
-  },
-  {
-    key: "transport",
-    label: "Transport",
-    value: 525,
-    colorVar: "var(--chart-3)",
-  },
-  {
-    key: "shopping",
-    label: "Shopping",
-    value: 525,
-    colorVar: "var(--chart-4)",
-  },
-  {
-    key: "entertainment",
-    label: "Entertainment",
-    value: 350,
-    colorVar: "var(--chart-5)",
-  },
-];
+  AttentionPanelCard,
+  BudgetHealthCard,
+  CreditCardReminderBanner,
+  DashboardKpiGrid,
+  DashboardPrimaryChartCard,
+  FinancialPositionHeroCard,
+  FutureFeatureStrip,
+  GoalsOverviewCard,
+  RecentActivityCard,
+  SpendingBreakdownCard,
+  useDashboardData,
+} from "@/features/dashboard"
+import {
+  getCurrentYyyyMm,
+  inputValueToYyyyMm,
+  yyyyMmToInputValue,
+} from "@/lib/month"
+import { cn } from "@/lib/utils"
+import { usePrefsStore } from "@/stores/usePrefsStore"
+import type { DashboardCashFlowRange } from "@/types/dashboard"
 
 export const DashboardPage = () => {
+  const [selectedYyyyMm, setSelectedYyyyMm] = useState<number>(() =>
+    getCurrentYyyyMm(),
+  )
+  const [cashFlowMonths, setCashFlowMonths] =
+    useState<DashboardCashFlowRange>(6)
+
+  const hideAccountBalances = usePrefsStore(
+    (state) => state.hideAccountBalances,
+  )
+  const toggleHideAccountBalances = usePrefsStore(
+    (state) => state.toggleHideAccountBalances,
+  )
+
+  const dashboard = useDashboardData({
+    selectedYyyyMm,
+    cashFlowMonths,
+    recentLimit: 5,
+  })
+
+  useCreateContextDefaults({
+    initialBudgetYyyyMm: selectedYyyyMm,
+    preferredCurrencyCode: dashboard.currencyScope.scopedCurrencyCode,
+  })
+
+  const selectedMonthInput = useMemo(
+    () => yyyyMmToInputValue(selectedYyyyMm),
+    [selectedYyyyMm],
+  )
+
+  const handleMonthChange = useCallback((nextValue: string) => {
+    const parsed = inputValueToYyyyMm(nextValue)
+    if (parsed !== null) {
+      setSelectedYyyyMm(parsed)
+    }
+  }, [])
+
+  const { refetchAll } = dashboard
+  const handleRefreshAll = useCallback(() => {
+    void refetchAll()
+  }, [refetchAll])
+
+  const headerControls = useMemo(
+    () => ({
+      toolbar: (
+        <div className="flex flex-wrap items-center gap-2">
+          <MonthPickerField
+            id="dashboard-month-picker"
+            value={selectedMonthInput}
+            onChange={handleMonthChange}
+            leadingIcon={
+              <Calendar
+                className="size-3.5 shrink-0 text-muted-foreground"
+                aria-hidden
+              />
+            }
+            className="w-auto min-w-[144px]"
+            triggerClassName="h-9 rounded-[12px] md:h-[39px] md:rounded-[13px]"
+            aria-label="Select reporting month"
+          />
+
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            aria-pressed={hideAccountBalances}
+            aria-label={
+              hideAccountBalances
+                ? "Show account balances"
+                : "Hide account balances"
+            }
+            title={
+              hideAccountBalances
+                ? "Show account balances"
+                : "Hide account balances"
+            }
+            onClick={toggleHideAccountBalances}
+            className={cn(
+              "h-9 gap-1.5 rounded-[12px] border-stroke-strong bg-glass px-3 text-xs font-semibold text-soft hover:bg-raised hover:text-foreground md:h-[39px] md:rounded-[13px]",
+              hideAccountBalances && "v4-filter-btn-active",
+            )}
+          >
+            {hideAccountBalances ? (
+              <EyeOff className="size-4 shrink-0" aria-hidden />
+            ) : (
+              <Eye className="size-4 shrink-0" aria-hidden />
+            )}
+            <span className="hidden min-[380px]:inline">
+              {hideAccountBalances ? "Show balances" : "Hide balances"}
+            </span>
+          </Button>
+        </div>
+      ),
+      overflowActions: [
+        {
+          id: "refresh-dashboard",
+          label: "Refresh overview",
+          icon: RefreshCw,
+          onSelect: handleRefreshAll,
+        },
+      ],
+    }),
+    [
+      handleMonthChange,
+      handleRefreshAll,
+      hideAccountBalances,
+      selectedMonthInput,
+      toggleHideAccountBalances,
+    ],
+  )
+
+  usePageHeaderControls(headerControls)
+
+  const isAttentionLoading =
+    dashboard.position.status === "loading" ||
+    dashboard.activity.status === "loading" ||
+    dashboard.budgetHealth.status === "loading" ||
+    dashboard.creditObligations.status === "loading" ||
+    dashboard.goalsOverview.status === "loading"
+
+  const shouldRenderCreditReminder =
+    dashboard.creditObligations.status !== "empty"
+
   return (
     <>
-      <GridItem span={12} mdSpan={6} lgSpan={3} fill>
-        <MetricStatCard
-          title="Total Balance"
-          value="$56,200"
-          footer="vs last month"
-          trend={{ direction: "up", label: "12.5%" }}
-          icon={<Wallet aria-hidden />}
+      <GridItem span={12}>
+        <FinancialPositionHeroCard
+          position={dashboard.position}
+          positionHeroTrend={dashboard.positionHeroTrend}
+          balanceHistory={dashboard.balanceHistory}
+          privacyMaskActive={dashboard.privacyMaskActive}
         />
       </GridItem>
 
-      <GridItem span={12} mdSpan={6} lgSpan={3} fill>
-        <MetricStatCard
-          title="Total Income"
-          value="$2,840"
-          footer="vs last month"
-          trend={{ direction: "down", label: "3.1%" }}
-          tone="income"
-          icon={<BanknoteArrowUp aria-hidden />}
+      <GridItem span={12}>
+        <DashboardKpiGrid
+          activity={dashboard.activity}
+          privacyMaskActive={dashboard.privacyMaskActive}
         />
       </GridItem>
 
-      <GridItem span={12} mdSpan={6} lgSpan={3} fill>
-        <MetricStatCard
-          title="Total Expenses"
-          value="$2,840"
-          footer="vs last month"
-          trend={{ direction: "down", label: "3.1%" }}
-          tone="expense"
-          icon={<BanknoteArrowDown aria-hidden />}
-        />
+      {shouldRenderCreditReminder ? (
+        <GridItem span={12}>
+          <CreditCardReminderBanner
+            creditObligations={dashboard.creditObligations}
+            privacyMaskActive={dashboard.privacyMaskActive}
+          />
+        </GridItem>
+      ) : null}
+
+      <GridItem span={12}>
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+          <DashboardPrimaryChartCard
+            className="lg:col-span-8"
+            cashFlow={dashboard.cashFlow}
+            balanceHistory={dashboard.balanceHistory}
+            range={cashFlowMonths}
+            onChangeRange={setCashFlowMonths}
+            privacyMaskActive={dashboard.privacyMaskActive}
+            onRevealBalances={toggleHideAccountBalances}
+          />
+
+          <AttentionPanelCard
+            className="order-first lg:order-none lg:col-span-4"
+            signals={dashboard.attentionSignals}
+            isLoading={isAttentionLoading}
+          />
+        </div>
       </GridItem>
 
-      <GridItem span={12} mdSpan={6} lgSpan={3} fill>
-        <MetricStatCard
-          title="Total Savings"
-          value="$2,840"
-          footer="vs last month"
-          trend={{ direction: "down", label: "3.1%" }}
-          tone="savings"
-          icon={<PiggyBank aria-hidden />}
-        />
+      <GridItem span={12}>
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          <SpendingBreakdownCard
+            expenseBreakdown={dashboard.expenseBreakdown}
+            selectedYyyyMm={selectedYyyyMm}
+            privacyMaskActive={dashboard.privacyMaskActive}
+          />
+
+          <BudgetHealthCard
+            budgetHealth={dashboard.budgetHealth}
+            selectedYyyyMm={selectedYyyyMm}
+            privacyMaskActive={dashboard.privacyMaskActive}
+          />
+        </div>
       </GridItem>
 
-      <GridItem span={12} lgSpan={7} fill>
-        <CashFlowChartCard
-          title="Cash Flow Overview"
-          data={cashFlowData}
-          xDataKey="month"
-          height={320}
-          yTickFormatter={(value) => `${Number(value) / 1000}K`}
-          series={[
-            {
-              key: "income",
-              label: "Income",
-              colorVar: "#84cc16",
-              showDots: true,
-            },
-            {
-              key: "expense",
-              label: "Expense",
-              colorVar: "#14b8a6",
-              showDots: true,
-            },
-          ]}
-        />
+      <GridItem span={12}>
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+          <RecentActivityCard
+            className="lg:col-span-7"
+            recentActivity={dashboard.recentActivity}
+            selectedYyyyMm={selectedYyyyMm}
+            privacyMaskActive={dashboard.privacyMaskActive}
+          />
+
+          <GoalsOverviewCard
+            className="lg:col-span-5"
+            goalsOverview={dashboard.goalsOverview}
+            privacyMaskActive={dashboard.privacyMaskActive}
+          />
+        </div>
       </GridItem>
 
-      <GridItem span={12} lgSpan={5} fill>
-        <CategoryBreakdownChartCard
-          title="Expense Breakdown"
-          data={expenseBreakdownData}
-          valueFormatter={(v) => `$${v.toLocaleString()}`}
-          centerLabel="Total"
-          periodOptions={[
-            { value: "this-month", label: "This Month" },
-            { value: "last-month", label: "Last Month" },
-            { value: "last-3-months", label: "Last 3 Months" },
-          ]}
-          defaultPeriod="this-month"
-        />
+      <GridItem span={12}>
+        <FutureFeatureStrip />
       </GridItem>
     </>
-  );
-};
+  )
+}

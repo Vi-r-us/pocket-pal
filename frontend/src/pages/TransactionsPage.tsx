@@ -22,6 +22,7 @@ import {
 import { DataTableBase, DataTablePagination, DataTableToolbar } from "@/components/data-table"
 import { GridItem } from "@/components/layout/GridItem"
 import { usePageHeaderControls } from "@/contexts/PageHeaderControlsContext"
+import { useCreateSession } from "@/features/create"
 import {
   activateAllMatchingScope,
   buildBulkApiScope,
@@ -158,6 +159,8 @@ export const TransactionsPage = () => {
     initialUrlState.initialTransactionId,
   )
   const queryClient = useQueryClient()
+  const { openCreate, activeSession, isLauncherOpen, subscribeCreateSuccess } =
+    useCreateSession()
   const isSidebarOpen = useUIStore((state) => state.isSidebarOpen)
   const setMobileTransactionSelectionActive = useUIStore(
     (state) => state.setMobileTransactionSelectionActive,
@@ -243,6 +246,18 @@ export const TransactionsPage = () => {
     setIsSelectionMode(false)
   }, [])
 
+  useEffect(
+    () =>
+      subscribeCreateSuccess((outcome) => {
+        if (outcome.kind !== "transaction") return
+        setPage(1)
+        clearSelection()
+        setSelectedRowCache({})
+        setRefreshKey((value) => value + 1)
+      }),
+    [clearSelection, subscribeCreateSuccess],
+  )
+
   const transactionsHeaderControls = useMemo(
     () => ({
       toolbar: (
@@ -270,17 +285,14 @@ export const TransactionsPage = () => {
       if (customEvent.detail?.actionKey !== "create-transaction") {
         return
       }
-      setTransactionModalMode("create")
-      setTransactionToEditOrClone(null)
-      setTransactionModalKey((value) => value + 1)
-      setIsTransactionModalOpen(true)
+      openCreate("transaction", { source: "page-primary" })
     }
 
     window.addEventListener(APP_HEADER_PRIMARY_ACTION_EVENT, handleHeaderPrimaryAction)
     return () => {
       window.removeEventListener(APP_HEADER_PRIMARY_ACTION_EVENT, handleHeaderPrimaryAction)
     }
-  }, [])
+  }, [openCreate])
 
   useEffect(() => {
     let isCurrent = true
@@ -525,6 +537,10 @@ export const TransactionsPage = () => {
 
   const openTransactionModal = useCallback(
     (mode: TransactionModalMode, transaction: TransactionListItem | null = null) => {
+      if (mode === "create") {
+        openCreate("transaction", { source: "page-primary" })
+        return
+      }
       if (mode === "edit" && transaction && getTransactionEditConstraints(transaction).isMirrorLeg) {
         return
       }
@@ -533,7 +549,7 @@ export const TransactionsPage = () => {
       setTransactionModalKey((value) => value + 1)
       setIsTransactionModalOpen(true)
     },
-    [],
+    [openCreate],
   )
 
   const visibleIds = useMemo(() => rows.map((row) => row.transaction_id), [rows])
@@ -806,6 +822,8 @@ export const TransactionsPage = () => {
         isBulkCategoryOpen ||
         isDeleteDialogOpen ||
         isTransactionModalOpen ||
+        activeSession !== null ||
+        isLauncherOpen ||
         isFilterSheetOpen ||
         isDetailSheetOpen
       ) {
@@ -818,11 +836,13 @@ export const TransactionsPage = () => {
       window.removeEventListener("keydown", handleKeyDown)
     }
   }, [
+    activeSession,
     clearSelection,
     isBulkCategoryOpen,
     isDeleteDialogOpen,
     isDetailSheetOpen,
     isFilterSheetOpen,
+    isLauncherOpen,
     isSelectionMode,
     isTransactionModalOpen,
     selectedCount,

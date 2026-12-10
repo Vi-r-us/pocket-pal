@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { format, parse } from "date-fns";
 import { ChevronDownIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -18,6 +18,8 @@ type MonthPickerFieldProps = {
   minDate?: Date;
   maxDate?: Date;
   className?: string;
+  triggerClassName?: string;
+  leadingIcon?: ReactNode;
   disabled?: boolean;
   "aria-label"?: string;
 };
@@ -36,6 +38,8 @@ export const MonthPickerField = ({
   minDate,
   maxDate,
   className,
+  triggerClassName,
+  leadingIcon,
   disabled = false,
   "aria-label": ariaLabel,
 }: MonthPickerFieldProps) => {
@@ -78,23 +82,36 @@ export const MonthPickerField = ({
             disabled={disabled}
             aria-label={ariaLabel}
             data-empty={!selectedMonth}
-            className="w-full justify-between text-left font-normal data-[empty=true]:text-muted-foreground"
-          >
-            {selectedMonth ? (
-              format(selectedMonth, "MMM yyyy")
-            ) : (
-              <span>{placeholder}</span>
+            className={cn(
+              "w-full justify-between text-left font-normal data-[empty=true]:text-muted-foreground",
+              triggerClassName,
             )}
+          >
+            <span className="flex min-w-0 items-center gap-1.5 truncate">
+              {leadingIcon ? (
+                <span className="shrink-0 text-muted-foreground" aria-hidden>
+                  {leadingIcon}
+                </span>
+              ) : null}
+              <span className="truncate">
+                {selectedMonth ? (
+                  format(selectedMonth, "MMM yyyy")
+                ) : (
+                  <span>{placeholder}</span>
+                )}
+              </span>
+            </span>
             <ChevronDownIcon
-              className="size-4 text-muted-foreground"
+              className="size-4 shrink-0 text-muted-foreground"
               aria-hidden
             />
           </Button>
         </PopoverTrigger>
         <PopoverContent
-          align="start"
-          className="w-auto p-0"
-          style={popoverWidth ? { width: popoverWidth } : undefined}
+          align="end"
+          collisionPadding={12}
+          className="w-auto min-w-[272px] p-0"
+          style={popoverWidth && popoverWidth >= 272 ? { width: popoverWidth } : undefined}
         >
           <MonthPicker
             selectedMonth={selectedMonth}

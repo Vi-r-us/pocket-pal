@@ -235,9 +235,17 @@ const fetchTransactionsSchema = addFilterRangeValidation(
       "number.min": "limit must be at least 1",
       "number.max": "limit must be at most 100",
     }),
-    sort_by: Joi.string().trim().valid("timestamp", "amount_minor").optional().default("timestamp").messages({
-      "any.only": "sort_by must be one of: timestamp, amount_minor",
+    exclude_mirrors: Joi.boolean().optional().default(false).messages({
+      "boolean.base": "exclude_mirrors must be true or false",
     }),
+    sort_by: Joi.string()
+      .trim()
+      .valid("timestamp", "amount_minor", "effective_date")
+      .optional()
+      .default("timestamp")
+      .messages({
+        "any.only": "sort_by must be one of: timestamp, amount_minor, effective_date",
+      }),
     sort_order: Joi.string().trim().lowercase().valid("asc", "desc").optional().default("desc").messages({
       "any.only": "sort_order must be one of: asc, desc",
     }),
@@ -383,6 +391,36 @@ const exportTransactionsSchema = Joi.object({
   }),
 }).options({ convert: true });
 
+const monthlyAnalyticsQuerySchema = Joi.object({
+  end_yyyy_mm: Joi.number()
+    .integer()
+    .min(200001)
+    .max(210012)
+    .optional()
+    .custom((value, helpers) => {
+      const monthPart = Number(value) % 100;
+      if (monthPart < 1 || monthPart > 12) {
+        return helpers.error("any.custom", { message: "end_yyyy_mm must be a valid YYYYMM calendar month" });
+      }
+      return value;
+    })
+    .messages({
+      "number.base": "end_yyyy_mm must be a number in YYYYMM format",
+      "number.integer": "end_yyyy_mm must be an integer in YYYYMM format",
+      "number.min": "end_yyyy_mm must be at least 200001",
+      "number.max": "end_yyyy_mm must be at most 210012",
+      "any.custom": "{{#message}}",
+    }),
+  months: Joi.number().integer().valid(3, 6, 12).optional().default(6).messages({
+    "number.base": "months must be a number",
+    "number.integer": "months must be an integer",
+    "any.only": "months must be one of: 3, 6, 12",
+  }),
+  currency_code: Joi.string().trim().uppercase().length(3).optional().messages({
+    "string.length": "currency_code must be a 3-letter ISO currency code",
+  }),
+}).options({ convert: true });
+
 const validateCreateTransaction = (data) => {
   return createTransactionSchema.validate(data, { abortEarly: false });
 };
@@ -415,6 +453,10 @@ const validateExportTransactions = (data) => {
   return exportTransactionsSchema.validate(data, { abortEarly: false });
 };
 
+const validateMonthlyAnalyticsQuery = (data) => {
+  return monthlyAnalyticsQuerySchema.validate(data, { abortEarly: false });
+};
+
 export {
   MAX_BULK_IDS,
   validateBulkCategory,
@@ -423,6 +465,7 @@ export {
   validateCreateTransaction,
   validateExportTransactions,
   validateFetchTransactions,
+  validateMonthlyAnalyticsQuery,
   validateTransactionIdQuery,
   validateUpdateTransaction,
 };

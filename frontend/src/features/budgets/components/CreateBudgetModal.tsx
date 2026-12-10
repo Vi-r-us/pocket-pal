@@ -1,25 +1,7 @@
 import { createElement, useEffect, useMemo, useState, type FormEvent } from "react"
-import { Check, Loader2, Plus, Trash2, X } from "lucide-react"
+import { Check, Loader2, Pencil, PieChart, Plus, Trash2 } from "lucide-react"
 import { MonthPickerField } from "@/components/MonthPickerField"
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { SegmentedControl, type SegmentedControlOption } from "@/components/ui/segmented-control"
@@ -32,18 +14,11 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
-import {
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetTitle,
-} from "@/components/ui/sheet"
-import { useMediaQuery } from "@/hooks/useMediaQuery"
+import { CreateModalShell, DiscardDraftDialog } from "@/features/create"
 import { api } from "@/lib/api"
 import { resolveCategoryIcon } from "@/lib/categoryIcons"
 import { getInlineErrorMessage } from "@/lib/errors/normalize"
 import { inputValueToYyyyMm, yyyyMmToInputValue } from "@/lib/month"
-import { cn } from "@/lib/utils"
 import type { ApiEnvelope } from "@/types/api"
 import { fetchBudgetMonthCategoryIds } from "../budgetClone"
 import type { BudgetCategoryType, BudgetFormRow } from "../types"
@@ -120,7 +95,6 @@ export const CreateBudgetModal = ({
   initialRows,
   onSuccess,
 }: CreateBudgetModalProps) => {
-  const isMobileViewport = useMediaQuery("(max-width: 767px)")
   const isEditing = mode === "edit"
 
   const [monthInput, setMonthInput] = useState(() =>
@@ -326,13 +300,8 @@ export const CreateBudgetModal = ({
     : toMajorAmountString(runningTotalMinor)
 
   const formBody = (
-    <form
-      id="create-budget-form"
-      className="flex min-h-0 flex-1 flex-col"
-      onSubmit={handleSubmit}
-    >
-      <div className="flex-1 space-y-4 overflow-y-auto px-5 py-4">
-        <div className="space-y-1.5">
+    <form id="create-budget-form" className="space-y-4" onSubmit={handleSubmit}>
+      <div className="space-y-1.5">
           <Label htmlFor="budget-month" className="text-[11px] font-bold text-soft">
             Month
           </Label>
@@ -531,139 +500,78 @@ export const CreateBudgetModal = ({
             {submitError}
           </p>
         ) : null}
-      </div>
-
-      <div
-        className={cn(
-          "flex shrink-0 items-center justify-end gap-2.5 border-t border-stroke bg-glass-strong px-5 pt-3.5 backdrop-blur-md",
-          isMobileViewport ? "pb-[max(1rem,env(safe-area-inset-bottom))]" : "pb-4",
-        )}
-      >
-        <Button
-          type="button"
-          variant="outline"
-          onClick={() => requestClose(false)}
-          disabled={isSubmitting}
-          className="h-10 rounded-[12px] border-stroke-strong bg-chip px-4 text-xs font-semibold text-soft hover:bg-raised"
-        >
-          Cancel
-        </Button>
-        <Button
-          type="submit"
-          disabled={!canSubmit || isSubmitting}
-          className="v3-cta-primary h-10 rounded-[12px] px-4 text-xs font-bold"
-        >
-          {isSubmitting ? (
-            <>
-              <Loader2 className="size-3.5 animate-spin" aria-hidden />
-              Saving...
-            </>
-          ) : (
-            <>
-              <Check className="size-3.5" aria-hidden />
-              {submitLabel}
-            </>
-          )}
-        </Button>
-      </div>
     </form>
+  )
+
+  const footerContent = (
+    <>
+      <Button
+        type="button"
+        variant="outline"
+        onClick={() => requestClose(false)}
+        disabled={isSubmitting}
+        className="h-10 rounded-[12px] border-stroke-strong bg-chip px-4 text-xs font-semibold text-soft hover:bg-raised"
+      >
+        Cancel
+      </Button>
+      <Button
+        type="submit"
+        form="create-budget-form"
+        disabled={!canSubmit || isSubmitting}
+        className="v3-cta-primary h-10 rounded-[12px] px-4 text-xs font-bold"
+      >
+        {isSubmitting ? (
+          <>
+            <Loader2 className="size-3.5 animate-spin" aria-hidden />
+            Saving...
+          </>
+        ) : (
+          <>
+            <Check className="size-3.5" aria-hidden />
+            {submitLabel}
+          </>
+        )}
+      </Button>
+    </>
   )
 
   return (
     <>
-      {isMobileViewport ? (
-        <Sheet open={open} onOpenChange={requestClose}>
-          <SheetContent
-            side="bottom"
-            showCloseButton={false}
-            className="v3-modal-glass flex h-[min(92dvh,760px)] max-h-[92dvh] flex-col gap-0 overflow-hidden rounded-t-[26px] border-x-0 border-b-0 border-t border-stroke-strong p-0 text-foreground"
-          >
-            <div className="shrink-0 border-b border-stroke px-5 pb-3.5 pt-2.5">
-              <div
-                className="mx-auto mb-3 h-1 w-[38px] rounded-full bg-stroke-strong"
-                aria-hidden
-              />
-              <div className="flex items-start justify-between gap-3">
-                <div className="min-w-0">
-                  <SheetTitle className="text-[18px] font-bold tracking-[-0.03em] text-foreground">
-                    {title}
-                  </SheetTitle>
-                  <SheetDescription className="mt-1 text-[11px] leading-snug text-muted-foreground">
-                    {description}
-                  </SheetDescription>
-                </div>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="icon"
-                  onClick={() => requestClose(false)}
-                  aria-label="Close budget form"
-                  className="size-[34px] shrink-0 rounded-full border-stroke bg-chip text-foreground hover:bg-raised"
-                >
-                  <X className="size-4" aria-hidden />
-                </Button>
-              </div>
-            </div>
-            {formBody}
-          </SheetContent>
-        </Sheet>
-      ) : (
-        <Dialog open={open} onOpenChange={requestClose}>
-          <DialogContent
-            showCloseButton={false}
-            className="v3-modal-glass flex max-h-[88dvh] flex-col gap-0 overflow-hidden rounded-[22px] border border-stroke-strong p-0 text-foreground sm:max-w-[570px]"
-          >
-            <DialogHeader className="shrink-0 border-b border-stroke px-5 pb-4 pt-5 text-left">
-              <div className="flex items-start justify-between gap-3">
-                <div className="min-w-0">
-                  <DialogTitle className="text-[18px] font-bold tracking-[-0.03em] text-foreground">
-                    {title}
-                  </DialogTitle>
-                  <DialogDescription className="mt-1 text-[11px] leading-snug text-muted-foreground">
-                    {description}
-                  </DialogDescription>
-                </div>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="icon"
-                  onClick={() => requestClose(false)}
-                  aria-label="Close budget form"
-                  className="size-[34px] shrink-0 rounded-full border-stroke bg-chip text-foreground hover:bg-raised"
-                >
-                  <X className="size-4" aria-hidden />
-                </Button>
-              </div>
-            </DialogHeader>
-            {formBody}
-            <DialogFooter className="sr-only" />
-          </DialogContent>
-        </Dialog>
-      )}
+      <CreateModalShell
+        open={open}
+        onRequestClose={() => requestClose(false)}
+        isSubmitting={isSubmitting}
+        isDirty={isDirty}
+        isDiscardConfirmOpen={showDiscardConfirm}
+        size="md"
+        entityTone="amber"
+        icon={
+          isEditing ? (
+            <Pencil className="size-5" aria-hidden />
+          ) : (
+            <PieChart className="size-5" aria-hidden />
+          )
+        }
+        eyebrow={isEditing ? "Monthly Plan" : "New Allocation"}
+        title={title}
+        description={description}
+        closeAriaLabel="Close budget form"
+        footer={footerContent}
+        footerHint="One plan limit per category each month"
+      >
+        {formBody}
+      </CreateModalShell>
 
-      <AlertDialog open={showDiscardConfirm} onOpenChange={setShowDiscardConfirm}>
-        <AlertDialogContent className="v3-modal-glass rounded-[20px] border border-stroke-strong">
-          <AlertDialogHeader>
-            <AlertDialogTitle>Discard budget changes?</AlertDialogTitle>
-            <AlertDialogDescription>
-              Your unsaved budget edits will be lost. Keep editing or discard them?
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Keep editing</AlertDialogCancel>
-            <AlertDialogAction
-              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-              onClick={() => {
-                setShowDiscardConfirm(false)
-                setIsDirty(false)
-                onOpenChange(false)
-              }}
-            >
-              Discard changes
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <DiscardDraftDialog
+        open={showDiscardConfirm}
+        onOpenChange={setShowDiscardConfirm}
+        entityLabel="budget edits"
+        onConfirmDiscard={() => {
+          setShowDiscardConfirm(false)
+          setIsDirty(false)
+          onOpenChange(false)
+        }}
+      />
     </>
   )
 }

@@ -22,6 +22,7 @@ import {
   type AppHeaderPrimaryActionDetail,
 } from "@/constants/headerActions"
 import { usePageHeaderControls } from "@/contexts/PageHeaderControlsContext"
+import { useCreateSession } from "@/features/create"
 import {
   GoalArchiveDialog,
   GoalDetailSheet,
@@ -94,6 +95,7 @@ export const GoalsPage = () => {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const displayCurrency = usePrefsStore((state) => state.displayCurrency)
+  const { openCreate } = useCreateSession()
 
   const [selectedCurrencyScope, setSelectedCurrencyScope] = useState<string | null>(
     null,
@@ -293,11 +295,11 @@ export const GoalsPage = () => {
   )
 
   const handleOpenCreateGoal = useCallback(() => {
-    setFormModalMode("create")
-    setGoalToEdit(null)
-    setFormModalKey((prev) => prev + 1)
-    setFormModalOpen(true)
-  }, [])
+    openCreate("goal", {
+      source: "page-primary",
+      preferredCurrencyCode: selectedCurrencyScope ?? displayCurrency ?? "INR",
+    })
+  }, [displayCurrency, openCreate, selectedCurrencyScope])
 
   const handleOpenEditGoal = useCallback((goal: GoalListItem) => {
     setFormModalMode("edit")

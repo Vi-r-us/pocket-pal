@@ -143,7 +143,8 @@ export type TransactionsQueryParams = {
   date_to?: string
   page?: number
   limit?: number
-  sort_by?: "timestamp" | "amount_minor"
+  exclude_mirrors?: boolean
+  sort_by?: "timestamp" | "amount_minor" | "effective_date"
   sort_order?: "asc" | "desc"
 }
 

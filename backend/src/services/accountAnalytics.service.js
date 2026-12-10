@@ -426,11 +426,12 @@ export async function getAccountBalanceHistoryAnalytics(
     currency_code = null,
     range = "3m",
     include_inactive = true,
+    net_worth_only = false,
     as_of = null,
   } = {}
 ) {
   logger.info(
-    { userId, scope, account_id, currency_code, range, include_inactive },
+    { userId, scope, account_id, currency_code, range, include_inactive, net_worth_only },
     "getAccountBalanceHistoryAnalytics called"
   );
 
@@ -450,8 +451,16 @@ export async function getAccountBalanceHistoryAnalytics(
 
     let scopedAccounts = [];
     let resolvedCurrency = null;
+    const currencyCandidateAccounts =
+      scope === "portfolio"
+        ? plainAccounts.filter((acc) => {
+            if ((!include_inactive || net_worth_only) && acc.is_active === false) return false;
+            if (net_worth_only && acc.include_in_net_worth === false) return false;
+            return true;
+          })
+        : plainAccounts;
     let availableCurrencies = [
-      ...new Set(plainAccounts.map((a) => String(a.currency_code || "").toUpperCase()).filter(Boolean)),
+      ...new Set(currencyCandidateAccounts.map((a) => String(a.currency_code || "").toUpperCase()).filter(Boolean)),
     ];
 
     if (scope === "account") {
@@ -470,7 +479,8 @@ export async function getAccountBalanceHistoryAnalytics(
       if (resolvedCurrency) {
         scopedAccounts = plainAccounts.filter((acc) => {
           if (String(acc.currency_code || "").toUpperCase() !== resolvedCurrency) return false;
-          if (!include_inactive && acc.is_active === false) return false;
+          if ((!include_inactive || net_worth_only) && acc.is_active === false) return false;
+          if (net_worth_only && acc.include_in_net_worth === false) return false;
           return true;
         });
       }

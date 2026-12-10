@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import handleServerError from "../utils/handleServerError.js";
 import logger from "../utils/logger.js";
 import ApiError from "../utils/ApiError.js";
-import { Op, fn, col, where as sequelizeWhere } from "sequelize";
+import { Op, cast, fn, col, literal, where as sequelizeWhere } from "sequelize";
 import { sequelize } from "../db/sequelize.js";
 import {
   Account,
@@ -121,7 +121,8 @@ function getTypeWhereClause(type) {
 }
 
 function buildTransactionsWhere(userId, params = {}) {
-  const { account_id, category_id, type, source, date_from, date_to, amount_min, amount_max, q } = params || {};
+  const { account_id, category_id, type, source, date_from, date_to, amount_min, amount_max, q, exclude_mirrors = false } =
+    params || {};
 
   const where = { user_id: userId };
   if (account_id != null) where.account_id = account_id;
@@ -145,24 +146,29 @@ function buildTransactionsWhere(userId, params = {}) {
     ];
   }
 
+  const andConditions = [];
   if (date_from != null || date_to != null) {
     // Filter by the effective reporting date so income (or any transaction) attributed
     // to a different month via accounting_date lands in that month's list and metrics.
     const effectiveDate = fn("COALESCE", col("Transaction.accounting_date"), col("Transaction.timestamp"));
-    const dateConditions = [];
     if (date_from != null) {
       const startOfDay = new Date(date_from);
       startOfDay.setUTCHours(0, 0, 0, 0);
-      dateConditions.push(sequelizeWhere(effectiveDate, { [Op.gte]: sanitizeDate(startOfDay) }));
+      andConditions.push(sequelizeWhere(effectiveDate, { [Op.gte]: sanitizeDate(startOfDay) }));
     }
     if (date_to != null) {
       const endOfDay = new Date(date_to);
       endOfDay.setUTCHours(23, 59, 59, 999);
-      dateConditions.push(sequelizeWhere(effectiveDate, { [Op.lte]: sanitizeDate(endOfDay) }));
+      andConditions.push(sequelizeWhere(effectiveDate, { [Op.lte]: sanitizeDate(endOfDay) }));
     }
-    if (dateConditions.length > 0) {
-      where[Op.and] = dateConditions;
-    }
+  }
+
+  if (exclude_mirrors === true) {
+    andConditions.push(literal(`COALESCE("Transaction"."metadata"->>'transfer_leg', '') <> 'mirror'`));
+  }
+
+  if (andConditions.length > 0) {
+    where[Op.and] = andConditions;
   }
 
   return where;
@@ -812,6 +818,7 @@ async function fetchTransactions(userId, params = {}) {
     amount_min,
     amount_max,
     q,
+    exclude_mirrors = false,
     page = 1,
     limit = 20,
     sort_by = "timestamp",
@@ -834,14 +841,28 @@ async function fetchTransactions(userId, params = {}) {
       amount_min,
       amount_max,
       q,
+      exclude_mirrors,
     });
 
     const sortableColumns = {
       timestamp: "timestamp",
       amount_minor: "amount_minor",
     };
-    const sortColumn = sortableColumns[sort_by] || "timestamp";
     const sortDirection = String(sort_order).toUpperCase() === "ASC" ? "ASC" : "DESC";
+    let orderClause;
+    if (sort_by === "effective_date") {
+      orderClause = [
+        [
+          fn("COALESCE", col("Transaction.accounting_date"), cast(fn("timezone", "UTC", col("Transaction.timestamp")), "date")),
+          sortDirection,
+        ],
+        ["timestamp", sortDirection],
+        ["transaction_id", sortDirection],
+      ];
+    } else {
+      const sortColumn = sortableColumns[sort_by] || "timestamp";
+      orderClause = [[sortColumn, sortDirection]];
+    }
     const normalizedPage = Math.max(Number(page) || 1, 1);
     const normalizedLimit = Math.min(Math.max(Number(limit) || 20, 1), 100);
     const offset = (normalizedPage - 1) * normalizedLimit;
@@ -849,7 +870,7 @@ async function fetchTransactions(userId, params = {}) {
     const { rows, count } = await Transaction.findAndCountAll({
       where,
       include: [accountInclude, categoryInclude],
-      order: [[sortColumn, sortDirection]],
+      order: orderClause,
       offset,
       limit: normalizedLimit,
       distinct: true,

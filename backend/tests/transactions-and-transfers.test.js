@@ -899,4 +899,76 @@ describe("transaction validation, edits, deletions, transfers, and amortization"
     assert.ok(exported.csv.includes("Items\n\nMilk\nEggs"));
     assert.equal(exported.csv.includes("Excluded item"), false);
   });
+
+  it("supports opt-in exclude_mirrors filtering and effective_date sorting while preserving default dual-leg fetch behavior", async () => {
+    const defaultValidation = validateFetchTransactions({});
+    assert.equal(defaultValidation.error, undefined);
+    assert.equal(defaultValidation.value.exclude_mirrors, false);
+    assert.equal(defaultValidation.value.sort_by, "timestamp");
+
+    const optInValidation = validateFetchTransactions({
+      limit: "5",
+      exclude_mirrors: "true",
+      sort_by: "effective_date",
+      sort_order: "desc",
+    });
+    assert.equal(optInValidation.error, undefined);
+    assert.equal(optInValidation.value.exclude_mirrors, true);
+    assert.equal(optInValidation.value.sort_by, "effective_date");
+
+    const capturedQueries = [];
+    const mixedRows = [
+      {
+        transaction_id: 801,
+        user_id: 9,
+        account_id: 1,
+        category_id: 2,
+        type: "savings",
+        amount_minor: 50000,
+        currency: "INR",
+        source: "transfer",
+        description: "Emergency Vault",
+        notes: null,
+        metadata: buildPrimaryTransferMetadata({ transferGroupId: "grp-1", destinationAccountId: 2 }),
+        timestamp: new Date("2026-12-08T10:00:00.000Z"),
+        accounting_date: null,
+      },
+      {
+        transaction_id: 802,
+        user_id: 9,
+        account_id: 2,
+        category_id: 2,
+        type: "savings",
+        amount_minor: 50000,
+        currency: "INR",
+        source: "transfer",
+        description: "Emergency Vault Mirror",
+        notes: null,
+        metadata: buildMirrorTransferMetadata({ transferGroupId: "grp-1", primaryTransactionId: 801 }),
+        timestamp: new Date("2026-12-08T10:00:00.000Z"),
+        accounting_date: null,
+      },
+    ];
+
+    mock.method(Transaction, "findAndCountAll", async (opts) => {
+      capturedQueries.push(opts);
+      const andClauses = opts?.where?.[Op.and] || [];
+      const hasMirrorExclusionSql = andClauses.some((clause) => String(clause?.val || "").includes("transfer_leg"));
+      const rows = hasMirrorExclusionSql
+        ? mixedRows.filter((tx) => tx.metadata?.transfer_leg !== "mirror")
+        : mixedRows;
+      return { rows, count: rows.length };
+    });
+
+    const defaultResult = await fetchTransactions(9, defaultValidation.value);
+    assert.equal(defaultResult.items.length, 2, "legacy default query must retain both transfer legs");
+    assert.equal(capturedQueries[0].where[Op.and], undefined);
+    assert.deepEqual(capturedQueries[0].order, [["timestamp", "DESC"]]);
+
+    const optInResult = await fetchTransactions(9, optInValidation.value);
+    assert.equal(optInResult.items.length, 1, "exclude_mirrors=true must drop mirror leg");
+    assert.equal(optInResult.items[0].transaction_id, 801);
+    assert.equal(capturedQueries[1].order.length, 3);
+    assert.equal(capturedQueries[1].order[0][1], "DESC");
+  });
 });

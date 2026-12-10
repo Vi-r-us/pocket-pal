@@ -262,6 +262,9 @@ const balanceHistoryQuerySchema = Joi.object({
   include_inactive: Joi.boolean().optional().default(true).messages({
     "boolean.base": "include_inactive must be true or false",
   }),
+  net_worth_only: Joi.boolean().optional().default(false).messages({
+    "boolean.base": "net_worth_only must be true or false",
+  }),
   as_of: dateOnlySchema.optional(),
 })
   .custom((value, helpers) => {

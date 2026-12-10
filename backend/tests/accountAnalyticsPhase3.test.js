@@ -273,4 +273,74 @@ describe("Accounts v2 Phase 3 — Financial Analytics & Balance History", () => 
     assert.equal(hist.history_status, "partial_drift");
     assert.equal(hist.drift_minor, 50000);
   });
+
+  it("Filters inactive and include_in_net_worth=false accounts when net_worth_only=true while keeping default behavior unchanged", async () => {
+    const defaultValidation = validateBalanceHistoryQuery({});
+    assert.equal(defaultValidation.error, undefined);
+    assert.equal(defaultValidation.value.net_worth_only, false);
+
+    const optInValidation = validateBalanceHistoryQuery({
+      scope: "portfolio",
+      range: "6m",
+      net_worth_only: "true",
+    });
+    assert.equal(optInValidation.error, undefined);
+    assert.equal(optInValidation.value.net_worth_only, true);
+
+    installAnalyticsMocks({
+      accounts: [
+        {
+          account_id: 1,
+          user_id: 15,
+          name: "Primary Bank",
+          type: "bank",
+          currency_code: "INR",
+          is_active: true,
+          include_in_net_worth: true,
+          opening_balance_minor: 500000,
+          balance_minor: 500000,
+        },
+        {
+          account_id: 2,
+          user_id: 15,
+          name: "Business Escrow (Excluded)",
+          type: "savings",
+          currency_code: "INR",
+          is_active: true,
+          include_in_net_worth: false,
+          opening_balance_minor: 300000,
+          balance_minor: 300000,
+        },
+        {
+          account_id: 3,
+          user_id: 15,
+          name: "Closed Wallet",
+          type: "cash",
+          currency_code: "INR",
+          is_active: false,
+          include_in_net_worth: true,
+          opening_balance_minor: 100000,
+          balance_minor: 100000,
+        },
+      ],
+      transactions: [],
+    });
+
+    const defaultPortfolio = await getAccountBalanceHistoryAnalytics(15, {
+      scope: "portfolio",
+      currency_code: "INR",
+      range: "1m",
+      as_of: "2026-12-10",
+    });
+    assert.equal(defaultPortfolio.summary.end_balance_minor, 900000);
+
+    const netWorthOnlyPortfolio = await getAccountBalanceHistoryAnalytics(15, {
+      scope: "portfolio",
+      currency_code: "INR",
+      range: "1m",
+      net_worth_only: true,
+      as_of: "2026-12-10",
+    });
+    assert.equal(netWorthOnlyPortfolio.summary.end_balance_minor, 500000);
+  });
 });

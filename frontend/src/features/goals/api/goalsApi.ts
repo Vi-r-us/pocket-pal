@@ -25,8 +25,12 @@ export const goalsQueryKeys = {
     ] as const,
 }
 
-export const fetchGoals = async (): Promise<GoalListItem[]> => {
-  const response = await api.get<ApiSuccess<GoalListItem[]>>("/goals")
+export const fetchGoals = async (options?: {
+  signal?: AbortSignal
+}): Promise<GoalListItem[]> => {
+  const response = await api.get<ApiSuccess<GoalListItem[]>>("/goals", {
+    signal: options?.signal,
+  })
   return response.data ?? []
 }
 

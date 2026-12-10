@@ -109,6 +109,10 @@
   --status-active: #248654;
   --status-inactive: var(--muted-foreground);
 
+  /* --- Universal Create entity accent tokens (Frosted Pearl) --- */
+  --create-goal: #6f49ad;
+  --create-goal-wash: rgba(111, 73, 173, 0.12);
+
   /* --- Budgets v2 allocation ramp (Frosted Pearl) --- */
   --alloc-1: #26764d;
   --alloc-2: #388c5b;
@@ -229,6 +233,10 @@
   --type-expense: #ff929c;
   --type-savings: #8cb9ff;
   --status-active: #87e1af;
+
+  /* --- Universal Create entity accent tokens (Midnight Emerald) --- */
+  --create-goal: #c7adff;
+  --create-goal-wash: rgba(199, 173, 255, 0.15);
 
   /* --- Budgets v2 allocation ramp (Midnight Emerald) --- */
   --alloc-1: #2c8a5a;
@@ -1100,6 +1108,46 @@
     color: var(--muted-foreground);
     border-color: var(--stroke);
   }
+
+  /* --- Dashboard v3 Phase 3: Universal Create & Unified Modal Chrome --- */
+  .ppc-trigger-plus {
+    transform: rotate(0deg);
+    transition: transform var(--motion-standard) var(--ease-standard);
+  }
+
+  .ppc-trigger-plus[data-expanded="true"] {
+    transform: rotate(45deg);
+  }
+
+  .ppc-launcher-head,
+  .v3-create-head {
+    background:
+      linear-gradient(
+        122deg,
+        color-mix(in srgb, var(--v3-accent) 9%, var(--surface-solid)),
+        var(--surface-solid) 74%
+      );
+  }
+
+  .ppc-tile-mint {
+    color: var(--v3-accent);
+    background: color-mix(in srgb, var(--v3-accent) 12%, var(--surface-alt));
+  }
+
+  .ppc-tile-blue {
+    color: var(--type-savings);
+    background: color-mix(in srgb, var(--type-savings) 12%, var(--surface-alt));
+  }
+
+  .ppc-tile-amber {
+    color: var(--warning);
+    background: var(--warning-wash);
+  }
+
+  .ppc-tile-violet {
+    color: var(--create-goal);
+    background: var(--create-goal-wash);
+  }
 }
 
 /* Liquid Glass accessibility fallbacks: drop translucency/blur to a near-opaque
@@ -1127,10 +1175,17 @@
   .v3-modal-glass,
   .v4-dock-surface,
   .v4-profile-card,
-  .v4-control-panel {
+  .v4-control-panel,
+  .ppc-launcher-head,
+  .v3-create-head {
     background-image: none;
     background-color: var(--surface-solid);
     border-color: var(--stroke-strong);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+
+  .ppc-backdrop-scrim {
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
   }
